@@ -25,6 +25,14 @@ synthesis (Letta, Mem0, A-MEM).
    - long-term: `decision`, `convention`, `fact`, `code`, `procedure`
    - short-term: `episode`, `observation`
    - working: `task`
+
+   *memkernel-0-19-experience-library note (D9):* a record's stored `tier`
+   decides its retention window and its ranking decay; `TYPE_TIER` is the
+   tier a record of a type is written in. Every record is still written in
+   its type's tier, and a record without a stored tier loads its type's, so
+   nothing changed for existing records. A short-term or working record of a
+   type with no retention setting has no retention window: it never expires
+   by tier and is never purged.
 2. Long-term memories never expire; they are replaced via
    `retain(supersedes=<ref_id>)` and superseded records are hidden from recall.
    *0.4 note (spec memkernel-0-4, FR-008):* for `code` memories supersession

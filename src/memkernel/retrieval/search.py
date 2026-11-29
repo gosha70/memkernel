@@ -166,7 +166,8 @@ def rescore(
         relevance = (ref.score - lo) / span if span > 0 else 1.0
         memory = vector_store.get_by_id(ref.ref_id)
         last_accessed = memory.last_accessed if memory is not None else None
-        recency = recency_score(ref.type, ref.timestamp, settings, last_accessed=last_accessed)
+        tier = memory.tier if memory is not None else ref.tier  # the stored tier decides decay (memkernel-0-19 D9)
+        recency = recency_score(ref.type, ref.timestamp, settings, last_accessed=last_accessed, tier=tier)
         final = (
             settings.recall_weight_relevance * relevance
             + settings.recall_weight_recency * recency
