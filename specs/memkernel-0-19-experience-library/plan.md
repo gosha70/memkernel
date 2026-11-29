@@ -62,6 +62,11 @@ six phases, one `## US<n>` group each in `tasks.md`:
   `storage/documents.py:175`, both `tier_of(type)`; a PR 1 test pins it), and a record without a stored tier loads its
   type's tier (`storage/chroma.py:177`). PR 2 adds the first type written in another tier, `lesson`, whose short-term
   window is `MEMKERNEL_LESSON_TTL_DAYS` (P1) and whose `expires_at` is a separate check (US3).
+- **A short-term (or working) record of a type with no retention setting** (the owner, 2026-11-29). Today
+  `get_ttl_days` returns None for it only behind `# pragma: no cover`, since no such record exists. PR 1 defines it:
+  such a record has no retention window, so it never expires by tier and the purge never deletes it, and it decays as
+  its stored tier does (the short-term or working half-life). Deleting data is never the fallback. A test pins it, and
+  the `pragma` goes. PR 2's `lesson` has its own setting, so no lesson falls into this case.
 - **Docs in the same PR:** `docs/architecture/memory-tiers.md` and ADR-007 say that a record's stored tier drives
   its retention and decay, and that `TYPE_TIER` is the tier a type is written in (PR 2 adds that `lesson` is the one
   type written in more than one tier).
@@ -102,6 +107,11 @@ six phases, one `## US<n>` group each in `tasks.md`:
   `lesson_identity` (a store `where` on the key), long-term first; a hit refreshes the record as today
   (`_refresh_existing`). `promote` adds `tier = long_term` to that lookup, so a promotion is a new record and its
   retry finds the first copy.
+- **"Live" means not superseded and not withdrawn, for dedup and superseding alike; an expired lesson counts as live**
+  (the owner, 2026-11-29). `expires_at` only hides a lesson from `recall` (D5): a retry of a lesson whose `expires_at`
+  has passed dedups into that record, which stays expired, and an expired lesson can be superseded (D11 relies on it).
+  The retention window does not matter either, until the purge deletes the record; after that, a retry finds nothing
+  and writes a new record, as for any deleted record.
 - **The order inside `retain` for a lesson:** shape validation (D10) → identity and dedup → the target rules
   (FR-007, D12) → tier (D9) → write → markers. A retry therefore dedups before any rule about its target can
   refuse it.
@@ -166,25 +176,34 @@ six phases, one `## US<n>` group each in `tasks.md`:
   - `wiki_export`'s candidates, before they are counted, since an unmapped type is counted as `skipped` today
     (`wiki/sync.py:283`).
 - **Results:** `ArtifactRef` gains `lesson: dict | None`, the lesson's fields, so a caller can read `confidence` and
-  order by it; `get` returns the memory with its `lesson`. Nothing is quoted (FR-012); the README shows a harness
-  quoting a lesson.
+  order by it; `get` returns the memory with its `lesson`. A result without a lesson omits the key: `recall`'s JSON
+  (`mcp/tools/memory.py:155`) and `get`'s leave out `lesson` when it is None, so every non-lesson result is exactly
+  what it is today (the owner, 2026-11-29; a test compares a non-lesson result's keys with today's). Nothing is quoted
+  (FR-012); the README shows a harness quoting a lesson.
 
 ### Review chains and the lesson report (US5; FR-007, D12, FR-004, D9)
 
 - **Target rules**, checked after dedup:
   - a lesson's `supersedes` must name a lesson, and a non-lesson's must not name one (D12);
-  - the target must be live, or `ValueError` names its successor (`superseded_by`);
+    - the target must be live (not superseded and not withdrawn; an expired lesson is live), or `ValueError` names its
+    successor (`superseded_by`);
   - a target with a live promoted copy is refused, naming the copy;
   - a target that is a promoted copy: after the write, its live source also gets `superseded_by` = the new record.
     The marker writes follow `_mark_superseded`'s order (the target's chunks, then the target, then the source), so a
     failure part-way is completed by a retry, as today.
-- **`consolidate`'s lesson report:** three keys, each listing only lessons the caller can see. None of them reaches a
-  hook block (the blocks render `candidates` only).
+- **`consolidate`'s lesson report:** computed only when asked for, by a new argument `lessons: bool = False` on the
+  service method and on the MCP tool (the owner, 2026-11-29). The hooks never pass it: the four calls in
+  `lifecycle.py` (`:162` session start, `:209` pre-compact, `:249` post-compact, `:274` session end) keep their
+  arguments, so a hook's `consolidate` does no lesson work, adds no time, and returns no lesson key. With
+  `lessons=True`, three keys, each listing only lessons the caller can see:
   - `lesson_candidates`: the promotion candidates above.
   - `lesson_overlaps` (FR-004): pairs of live lessons with the same `component` and the same `repo` (or both without
     one), whose content embeddings' cosine is at or above `MEMKERNEL_LESSON_OVERLAP_THRESHOLD` (P2). Pairs already
-    linked by `supersedes` or `promoted_from` are left out. Each pair is reported once. A dense search with a
-    `where` on `type` and `lesson_component`, as health's near-duplicate check does.
+    linked by `supersedes` or `promoted_from` are left out. Each pair is reported once. A dense search with a `where`
+    on `type` and `lesson_component`, as health's near-duplicate check does. The check is capped: it compares at most
+    `MEMKERNEL_LESSON_OVERLAP_SCAN_LIMIT` lessons (default `200`, the most recently written), and the report says
+    `lesson_overlaps_truncated: true` when the library holds more, so one call's cost stays bounded. Newest first
+    means older pairs can go unreported in a large library; the flag tells the caller so.
   - `lesson_purge_soon` (D9): accepted, short-term, unpromoted lessons whose retention window ends within
     `MEMKERNEL_LESSON_PURGE_WARNING_DAYS` (P1), each with `purge_at` (UTC). The end is computed as the purge computes
     it: `effective_ttl_days` from the later of `timestamp` and `last_accessed`.
@@ -247,20 +266,25 @@ document and ADR-007, and their tests; PR 2 (US2–US6) changes the rest.
 `tests/e2e/test_mcp_roundtrip.py`: a lesson through MCP `retain` and `recall` with `lesson_filter`, and the pinned
 tool set unchanged (SC-7). Existing tests that pin retention and decay by type keep passing unchanged, which is the
 check that no other record changes. PR 1 adds tests that a record's stored tier, not its type, decides its retention
-and decay; that no write path changes the tier a record is written in; and that a record with no stored tier (a store
-from before 0.2) keeps its type's retention and decay, through the loader's fallback (`storage/chroma.py:177`) (the
-owner, 2026-11-29).
+and decay; that no write path changes the tier a record is written in; that a short-term record of a type with no
+retention setting never expires by tier and decays as short-term; and that a record with no stored tier (a store from
+before 0.2) keeps its type's retention and decay, through the loader's fallback (`storage/chroma.py:177`) (the owner,
+2026-11-29).
 
 The `expires_at` tests also pin the caller table: a short-term lesson past its `expires_at` but inside its retention
 window is not deleted by the purge and not listed by health as "expired, not yet purged", is left out of `recall` and
 counted as `expired`, is `missing` in the context diff, and is still returned by `get`; and `checkpoints_newest_first`
-never returns a lesson, expired or not.
+never returns a lesson, expired or not. Further PR 2 tests: each hook's `consolidate` (session start, pre-compact,
+post-compact, session end) runs no lesson query and returns no lesson key, checked by spying on the lesson report and
+on the store's searches; the overlap check stops at its cap and says so; a retry of an expired lesson dedups into it
+and it can be superseded; and a non-lesson `recall` or `get` result has no `lesson` key.
 
 ## Plan decisions (P1–P6, answered by the owner, 2026-11-29)
 
 - **P1 Settings and defaults.** `MEMKERNEL_LESSON_TTL_DAYS = 90` (an accepted lesson's retention window),
-  `MEMKERNEL_LESSON_PURGE_WARNING_DAYS = 14`, `MEMKERNEL_LESSON_PROMOTE_MIN_CONFIDENCE = 0.8`. Each is documented in the
-  README table.
+  `MEMKERNEL_LESSON_PURGE_WARNING_DAYS = 14`, `MEMKERNEL_LESSON_PROMOTE_MIN_CONFIDENCE = 0.8`. Each is documented in
+  the README table. The overlap check's cap, `MEMKERNEL_LESSON_OVERLAP_SCAN_LIMIT = 200`, is added with the owner's
+  instruction to cap it (2026-11-29); the value is the plan's.
 - **P2 The overlap threshold.** A separate `MEMKERNEL_LESSON_OVERLAP_THRESHOLD`, default `0.61`, documented as
   uncalibrated: the value is the supersede-suggestion threshold's, which was calibrated on decisions and other
   long-term memories, not on proposed edits.
