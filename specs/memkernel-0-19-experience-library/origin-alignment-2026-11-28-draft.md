@@ -12,7 +12,10 @@ asked for FR-010 to FR-012, D9, UTC for `expires_at` and filtering after the vec
 owner's review of 2026-11-29 adds `task_type` and `created_at` (FR-001), D9's mechanism (the stored tier drives
 retention, decay and the purge; a review outcome never drops below the lesson it supersedes), an identity that makes
 retries idempotent and promotions new records (FR-010), FR-009 restated, the surfaces FR-011 and FR-012 had left out,
-and D10 (validation), D11 (expire and demote) and D12 (promote across types). No plan yet, by the owner's instruction.
+and D10 (validation), D11 (expire and demote) and D12 (promote across types). On 2026-11-29 the owner accepted
+D10–D12 as recommended, kept D9 (b) with `consolidate`'s lesson report listing accepted lessons close to being purged,
+and made where `lesson_filter` is applied a plan choice, a store filter by default. No plan yet, by the owner's
+instruction.
 
 Mismatches:
   - corrected: the record of 2026-11-28 said every #171 item mapped to an FR or SC. The owner's review found three
@@ -21,4 +24,5 @@ Mismatches:
     rules, put to the owner as D1–D12.
 
 Verdict: aligned
-Confidence: medium (D10–D12 are open; the check script runs once plan.md exists)
+Confidence: medium (the decisions are provisional until the owner approves; the check script runs once plan.md
+exists)
