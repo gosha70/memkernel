@@ -1,7 +1,7 @@
 ---
 feature_id: memkernel-0-19-experience-library
 spec_mode: full
-status: draft
+status: approved
 date: 2026-11-28
 collaboration_mode: single
 origin:
@@ -23,12 +23,10 @@ origin:
 
 # Spec: the Harness² experience library (#171)
 
-Status: draft, in review, revised for the reviewer's two reviews of 2026-11-29 (at `710dcd6`, posted from the owner's
-account at the owner's instruction, and at `1414242`) and for the owner's answers of the same day. D1–D12 are
-provisional, and the owner confirmed the three rules added after accepting D10–D12 (marked **(added; confirmed by the
-owner, 2026-11-29)**). The owner's approval of the spec makes them final. Nothing is planned or built: the plan
-follows that approval. #171 supports the epic code-copilot-team#552 ("Define the **experience record schema** in
-`memkernel`", its Phase 0).
+Status: approved by the owner, who merged PR #173 (`8d77704`, 2026-11-29); D1–D12 and the three rules marked **(added;
+confirmed by the owner, 2026-11-29)** are final. Amended on 2026-11-29 with the owner's approval of the plan's P4:
+`reviewed_by` (FR-001, FR-009, D3, D10). The plan is `plan.md`. #171 supports the epic code-copilot-team#552 ("Define
+the **experience record schema** in `memkernel`", its Phase 0).
 
 ## What memkernel does today (`main` at `80cfe1c`)
 
@@ -62,7 +60,8 @@ follows that approval. #171 supports the epic code-copilot-team#552 ("Define the
 - **FR-001 The record (D1, D4, D5, D7, D8, D10).** A lesson carries #171's fields under the names D1 and D4 settle:
   component, proposed edit (the memory's content), evidence references, decision, applicability, confidence, an
   optional expiry, the task it came from (`task_ref`), its task type (`task_type`), the versions of the schemas its
-  references follow (`evidence_schemas`), its own schema version (`schema_version`), `repo` (D8) and `created_at`.
+  references follow (`evidence_schemas`), its own schema version (`schema_version`), `repo` (D8), `created_at`, and
+  who reviewed it (`reviewed_by`, optional; amended 2026-11-29, the plan's P4).
   - **`created_at`** is set by memkernel, in UTC, when the lesson's record is first written, and is never changed: not
     by a dedup hit (which rewrites the memory's `timestamp`, as today) and not by anything else. It is not part of the
     lesson's identity (FR-010): a retry that dedups writes no new record (it refreshes the existing one's `timestamp`,
@@ -112,12 +111,14 @@ follows that approval. #171 supports the epic code-copilot-team#552 ("Define the
     from any decision or confidence (FR-009).
 - **FR-008 Schema (D6, D7).** The schema is documented and versioned (#171's first acceptance criterion), with a
   Harness² usage example.
-- **FR-009 The caller's claims.** A lesson's `decision` and `confidence` are the caller's claims: memkernel never
-  computes or verifies them. It uses them only in the rules this spec states, and in no other way:
+- **FR-009 The caller's claims.** A lesson's `decision`, `confidence` and `reviewed_by` are the caller's claims:
+  memkernel never computes or verifies them (it never checks who a reviewer is). It uses them only in the rules this
+  spec states, and in no other way (amended 2026-11-29, approved by the owner, to add `reviewed_by`, the plan's P4):
   - `decision` must be one of the closed set (D10) and picks the tier a lesson is written in (D9);
-  - `confidence` selects lessons for `lesson_filter`'s minimum and for the promotion candidates (D5).
+  - `confidence` selects lessons for `lesson_filter`'s minimum and for the promotion candidates (D5);
+  - `reviewed_by` is stored and returned, and is part of the lesson's identity (FR-010).
 
-  On the strength of either, memkernel never applies an edit anywhere, and never supersedes, merges, promotes,
+  On the strength of any of them, memkernel never applies an edit anywhere, and never supersedes, merges, promotes,
   expires or deletes a lesson. A lesson is expired only by its own `expires_at` or its tier's retention window, and
   deleted only by `forget` or, for a short-term lesson, the purge.
 - **FR-010 Identity and dedup.** `retain` dedups a record into a live one with the same content, type and scope
@@ -196,7 +197,8 @@ the owner approves the spec; the plan follows them.
   ones.** A lesson is a memory of a new type, `lesson`.
   - `retain` gains one optional argument, `lesson`, an object holding the lesson's fields: component, `task_type`,
     `repo`, decision, applicability, confidence, `expires_at`, `task_ref`, evidence references, `evidence_schemas`
-    (D7) and `schema_version` (D6). The proposed edit is the memory's content; `created_at` is memkernel's (FR-001).
+    (D7), `schema_version` (D6) and `reviewed_by` (optional; amended 2026-11-29, the plan's P4). The proposed edit is
+    the memory's content; `created_at` is memkernel's (FR-001).
   - `recall` gains one optional argument, `lesson_filter`, an object with the lesson filters: component, `task_type`,
     `repo`, decision, applicability and a minimum confidence.
   - Lessons are promoted by `promote` (D12), removed by `forget`, and reported on by `consolidate`.
@@ -290,7 +292,8 @@ the owner approves the spec; the plan follows them.
     optional otherwise.
   - `type="lesson"` and the `lesson` argument go together on `retain`: one without the other is refused. On
     `recall`, a `lesson_filter` with a `type` other than `lesson` is refused.
-  - `confidence`, when given, is a number in [0, 1]; `task_ref` and `task_type` are optional free text.
+  - `confidence`, when given, is a number in [0, 1]; `task_ref`, `task_type` and `reviewed_by` are optional free text
+    (`reviewed_by` amended 2026-11-29, the plan's P4).
   - `expires_at` may lie in the past: the lesson is written already expired and is hidden at once (D11 relies on it).
   - **(added; confirmed by the owner, 2026-11-29)** `applicability` is required. `schema_version` is required and must
     be a version memkernel supports, older supported versions included (D6); an unknown version is refused. Keys
