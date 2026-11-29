@@ -25,8 +25,8 @@ origin:
 
 Status: draft, in review, revised for the reviewer's two reviews of 2026-11-29 (at `710dcd6`, posted from the owner's
 account at the owner's instruction, and at `1414242`) and for the owner's answers of the same day. D1–D12 are
-provisional, and the rules marked **(added, for the owner's confirmation)** await the owner's word; the owner's
-approval of the spec makes all of them final, unless it strikes an addition. Nothing is planned or built: the plan
+provisional, and the owner confirmed the three rules added after accepting D10–D12 (marked **(added; confirmed by the
+owner, 2026-11-29)**). The owner's approval of the spec makes them final. Nothing is planned or built: the plan
 follows that approval. #171 supports the epic code-copilot-team#552 ("Define the **experience record schema** in
 `memkernel`", its Phase 0).
 
@@ -98,7 +98,7 @@ follows that approval. #171 supports the epic code-copilot-team#552 ("Define the
   with the reviewer's `decision`; its tier follows D9. Whether it also carries a reviewer field, beside the `run_id`
   every record already carries (harness foundations A2), is for the plan. Two rules keep each lesson's history one
   chain, so `recall` returns exactly one current lesson (US3); `retain` raises `ValueError`, and writes nothing, for
-  a lesson that breaks either **(added, for the owner's confirmation)**:
+  a lesson that breaks either **(added; confirmed by the owner, 2026-11-29)**:
   - **Only a live lesson can be superseded.** Today a second `supersedes` of one record overwrites its marker
     (`_mark_superseded`, `core/services.py:716`), so two different live outcomes could both supersede it. For a
     lesson, a `supersedes` naming a lesson already superseded is refused, naming its current successor; an exact
@@ -179,7 +179,7 @@ follows that approval. #171 supports the epic code-copilot-team#552 ("Define the
 The owner answered D1–D8 provisionally on 2026-11-28 (marked **Provisional**), and on 2026-11-29 kept D9 at (b) and
 accepted D10–D12 as recommended. The review posted on PR #173 that day, from the owner's account at the owner's
 instruction, is the reviewer's; its D9 section recommended (b) with the mechanism below. Rules added after the
-owner's acceptance are marked **(added, for the owner's confirmation)**. All become final when
+owner's acceptance are marked **(added; confirmed by the owner, 2026-11-29)**. All become final when
 the owner approves the spec; the plan follows them.
 
 - **D1 The name for "how widely a lesson applies".** `scope` already means visibility. Options: (a) `applicability`;
@@ -292,11 +292,12 @@ the owner approves the spec; the plan follows them.
     `recall`, a `lesson_filter` with a `type` other than `lesson` is refused.
   - `confidence`, when given, is a number in [0, 1]; `task_ref` and `task_type` are optional free text.
   - `expires_at` may lie in the past: the lesson is written already expired and is hidden at once (D11 relies on it).
-  - **(added, for the owner's confirmation)** `applicability` is required. `schema_version` is required and must be a
-    version memkernel supports, older supported versions included (D6); an unknown version is refused. Keys `lesson`
-    or `lesson_filter` do not define are refused, so nothing unchecked enters a lesson's identity. A `created_at` from
-    the caller is refused: memkernel sets it (FR-001). This is a deliberate version lock: a caller written for a newer
-    schema than memkernel supports is refused, rather than having fields it sent silently dropped or kept unchecked.
+  - **(added; confirmed by the owner, 2026-11-29)** `applicability` is required. `schema_version` is required and must
+    be a version memkernel supports, older supported versions included (D6); an unknown version is refused. Keys
+    `lesson` or `lesson_filter` do not define are refused, so nothing unchecked enters a lesson's identity. A
+    `created_at` from the caller is refused: memkernel sets it (FR-001). This is a deliberate version lock: a caller
+    written for a newer schema than memkernel supports is refused, rather than having fields it sent silently dropped
+    or kept unchecked.
 - **D11 Expiring and demoting an existing lesson.** #171 asks to "expire or demote stale lessons", and its API list
   has "expire". **Provisional (owner): as recommended.** Both are review outcomes (D2). Under each, the old record is
   kept, superseded, and nothing is changed in place.
@@ -312,7 +313,7 @@ the owner approves the spec; the plan follows them.
   recommended.** A lesson is promoted only to `lesson`, and no other type is promoted to `lesson`; either crossing
   raises `ValueError`. Promoting a lesson to `convention`, say, would put it in the hook blocks and `wiki_export`,
   against FR-011. A caller who wants a lesson to become a project rule retains a `convention` of its own; nothing
-  crosses automatically. **(added, for the owner's confirmation)** The same holds for `supersedes`: a lesson may
+  crosses automatically. **(added; confirmed by the owner, 2026-11-29)** The same holds for `supersedes`: a lesson may
   supersede only a lesson, and a lesson is superseded only by a lesson; either crossing raises `ValueError`.
   Otherwise a `fact` that supersedes a lesson would retire it, so `recall(type="lesson")` would return nothing for
   it, and D9's tier rule assumes the superseded record is a lesson.
