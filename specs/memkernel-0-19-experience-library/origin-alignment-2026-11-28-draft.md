@@ -1,25 +1,24 @@
 # Origin alignment check — memkernel-0-19-experience-library, draft spec
 
-Origin: #171 and its comment, the memkernel lines of the epic code-copilot-team#552, and the owner's message of
-2026-11-28, all verbatim in origin/2026-11-28-issue-171.md.
+Origin: #171 and its comment, the memkernel lines and an open question of the epic code-copilot-team#552, the owner's
+messages of 2026-11-28 and the owner's review of PR #173 of 2026-11-29, all verbatim in
+origin/2026-11-28-issue-171.md.
 
 Origin claim: as in spec.md's frontmatter.
 
-Working claim: a draft spec that states what memkernel does today against each of #171's asks, and puts the six
-conflicts the review found, plus the owner's seventh point, to the owner as D1–D7 with recommendations. The owner
-answered D1–D7 provisionally on 2026-11-28 (D3: one structured `lesson` argument on `retain` and one `lesson_filter`
-on `recall`; D5 with receipts and the context diff stated; D7 with one versions map), added FR-009 (decision and
-confidence are the caller's claims; nothing applied automatically) and made the shared-or-per-repository question D8.
-The owner then chose D8 (a) and asked for FR-010 (a lesson's identity under retain's dedup), D9 (tiers; rejected
-and deferred lessons never purged), FR-011 (where lessons appear by default), FR-012 (quoting of returned lessons),
-UTC for `expires_at`, and filtering after the vector search; all are in the spec. No plan yet, by the owner's
-instruction.
+Working claim: a draft spec that states what memkernel does today against each of #171's asks and puts the conflicts
+with memkernel's standing rules to the owner as decisions. The owner answered D1–D8 provisionally on 2026-11-28 and
+asked for FR-010 to FR-012, D9, UTC for `expires_at` and filtering after the vector search. The revision for the
+owner's review of 2026-11-29 adds `task_type` and `created_at` (FR-001), D9's mechanism (the stored tier drives
+retention, decay and the purge; a review outcome never drops below the lesson it supersedes), an identity that makes
+retries idempotent and promotions new records (FR-010), FR-009 restated, the surfaces FR-011 and FR-012 had left out,
+and D10 (validation), D11 (expire and demote) and D12 (promote across types). No plan yet, by the owner's instruction.
 
 Mismatches:
-  - none between the origin and this spec. (The conflicts the spec lists are between #171 and memkernel's standing
-    rules; they are put to the owner as D1–D9, not departures from the origin.) Every #171 support item and
-    acceptance criterion maps to an FR or SC; out-of-scope items are carried into the constraints. The requirements
-    are drafts that wait on D1–D9.
+  - corrected: the record of 2026-11-28 said every #171 item mapped to an FR or SC. The owner's review found three
+    that did not: "task type" (now `task_type`, FR-001, FR-003), `created_at` (FR-001) and "demote" (D11). Each now
+    maps. No other departure from the origin: the conflicts the spec lists are between #171 and memkernel's standing
+    rules, put to the owner as D1–D12.
 
 Verdict: aligned
-Confidence: medium (the decisions are open; the check script runs once plan.md exists)
+Confidence: medium (D10–D12 are open; the check script runs once plan.md exists)

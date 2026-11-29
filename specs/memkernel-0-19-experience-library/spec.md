@@ -23,9 +23,10 @@ origin:
 
 # Spec: the Harness² experience library (#171)
 
-Status: draft, in review. The owner answered D1–D8 provisionally on 2026-11-28; D9 is open. Nothing is planned or
-built: the plan follows the owner's approval of the decisions. #171 supports the epic code-copilot-team#552 ("Define the **experience record schema** in
-`memkernel`", its Phase 0).
+Status: draft, in review, revised for the owner's review of 2026-11-29 at `710dcd6`. D1–D8 are provisional, D9 (b) is
+provisional with the mechanism the review asked for, and D10–D12 are open. Nothing is planned or built: the plan
+follows the owner's approval of the decisions. #171 supports the epic code-copilot-team#552 ("Define the **experience
+record schema** in `memkernel`", its Phase 0).
 
 ## What memkernel does today (`main` at `80cfe1c`)
 
@@ -38,90 +39,123 @@ built: the plan follows the owner's approval of the decisions. #171 supports the
 | `confidence`, `expires_at`; promotion by confidence | No confidence field. Expiry comes from a memory's type and tier (`memory_is_expired`; `episode_ttl_days`, `observation_ttl_days`, `task_ttl_hours`); long-term memories do not expire. Promotion candidates come from `consolidate` (importance and access count), and the agent calls `promote`. | Two new kinds of field, and a second promotion path. |
 | `evidence: ["trace_ref", "contrast_report_ref"]` | No field for references into other systems. | The references point at records of haa's trace schema and the epic's contrast reports, which are versioned elsewhere (epic: "Schema versioning in Phase 0; shared contract tests"). |
 | Store and query by component, repo, task type, confidence | `recall` filters by type, tier, session and checkpoint; tags are free text; metadata is scalar only (ChromaDB). | No structured filters for these fields. |
+| Tiers | Every type has exactly one tier (`TYPE_TIER`; `docs/architecture/memory-tiers.md`, ADR-007). `retain` writes `tier_of(type)` (`core/services.py:973`), and retention and ranking decay are computed from the type, not the stored tier (`memory/types.py`, `memory/lifecycle.py`). A record without a stored tier loads its type's tier (`storage/chroma.py:177`). | One `lesson` type in two tiers changes that invariant (D9). |
+| `promote` | Goes through `retain`, with dedup (`core/services.py:1548`). Promoting to the same type and scope returns the source's own `ref_id`: one record, no `promoted_from`, the tier unchanged (checked on `main`). | Promoting a lesson to `lesson` would be a no-op (FR-010). |
+| A record's time | A dedup hit rewrites `timestamp` (`_refresh_existing`, `core/services.py:1025`). | #171's `created_at` cannot be `timestamp` (FR-001). |
+| `consolidate`, health, `ask` | `consolidate`'s `candidates` (also the input to `synthesize=True`) come from every short-term record; health's near-duplicate check reads every live long-term record; `ask(ref_id)` sends a memory's text to the reasoner. | Each needs a rule for lessons (FR-011, FR-012). |
 
 ## User Scenarios
 
 - **US1:** A Harness² loop finishes a probe: an edit to a component was proposed, tested against a contrast report,
   and accepted, rejected or deferred. The harness records the lesson with its evidence references.
-- **US2:** Before proposing edits for a new task, the editor retrieves the lessons relevant to that component and
-  task, above a confidence it chooses, and none that have expired or been replaced.
+- **US2:** Before proposing edits for a new task, the editor retrieves the lessons relevant to that component, task
+  type and repository, above a confidence it chooses, and none that have expired or been replaced.
 - **US3:** A human reviewer overturns a decision, or a later lesson replaces an earlier one. The library keeps the
   history and returns only the current lesson.
 - **US4:** Lessons accumulate. Overlapping ones are found and combined; lessons that proved themselves become
   long-term; stale ones stop being returned.
 
-## Requirements (draft; each waits on the decision it names)
+## Requirements (draft; each names the decision it depends on)
 
-- **FR-001 The record (D1, D4, D5, D7).** A lesson carries #171's fields under the names D1 and D4 settle: component,
-  proposed edit, evidence references, decision, applicability, confidence, an optional expiry, the task it came from,
-  the versions of the schemas its references follow, its own schema version, and `repo` (D8). Every new key loads with
-  a default, so a store written before this feature keeps working (CLAUDE.md): an absent text field loads empty, an
-  absent confidence loads as none (no filter on confidence matches it), an absent `expires_at` means no explicit
-  expiry, so the tier's policy applies, and an absent list loads as an empty list. Only records written as lessons
-  carry lesson fields; no older record becomes a lesson. `expires_at` is an ISO 8601 string with a time zone (JSON has
-  no datetime type): memkernel converts it to UTC, stores it in UTC and compares it with the current UTC time; a value
-  without a time zone, or one that does not parse, raises `ValueError`.
+- **FR-001 The record (D1, D4, D5, D7, D8, D10).** A lesson carries #171's fields under the names D1 and D4 settle:
+  component, proposed edit (the memory's content), evidence references, decision, applicability, confidence, an
+  optional expiry, the task it came from (`task_ref`), its task type (`task_type`), the versions of the schemas its
+  references follow (`evidence_schemas`), its own schema version (`schema_version`), `repo` (D8) and `created_at`.
+  - **`created_at`** is set by memkernel, in UTC, when the lesson's record is first written, and is never changed:
+    not by a dedup hit (which rewrites the memory's `timestamp`, as today) and not by anything else. It is not part
+    of the lesson's identity (FR-010): a retry that dedups writes nothing, so the first record's `created_at`
+    stands. A promoted copy or a review outcome is a new record with its own `created_at`.
+  - **`expires_at`** is an ISO 8601 string with a time zone (JSON has no datetime type): memkernel converts it to UTC,
+    stores it in UTC and compares it with the current UTC time; a value without a time zone, or one that does not
+    parse, raises `ValueError`. It may lie in the past (D11).
+  - **Defaults.** Every new key loads with a default, so a store written before this feature keeps working
+    (CLAUDE.md): an absent text field loads empty, an absent confidence loads as none (no confidence filter matches
+    it), an absent `expires_at` means no explicit expiry, an absent list loads empty and an absent map loads empty.
+    Only records written as lessons carry lesson fields; no older record becomes a lesson.
 - **FR-002 Create and replace (D2, D3).** Creating a lesson and replacing one go through the existing tools; a
   replacement is a new record that supersedes the old one.
-- **FR-003 Query (D3).** Lessons can be retrieved for a component and a task, filtered by decision, applicability and
-  a minimum confidence and `repo` (`recall`'s `lesson_filter`), ranked by `recall`'s relevance; each result carries
-  its confidence, so a caller can order by it. The filter is applied after the vector search, in `recall`'s live
-  filter, as `include_needs_review` is today, never as a store filter: lesson fields are not store-side metadata
-  filters (D7's references and versions are JSON strings). The search window widens until `top_k` lessons pass or the
-  store is exhausted, as it does for any filtered recall; that loop has no ceiling today, so a filter that matches few
-  lessons can read the whole store. The plan measures that cost on a library of realistic size. A candidate the filter
-  leaves out is not counted in the receipt's `excluded`, as a record that misses `type` or `tier` is not: it was not
-  asked for.
-- **FR-004 Overlap (D2).** Overlapping lessons are found and reported; combining them follows D2. What counts as an
-  overlap (for example the same component and a similar proposed edit) is defined in the plan.
-- **FR-005 Promotion (D5).** Which lessons become promotion candidates follows configurable rules (#171: "Promotion
-  rules are configurable"), under settings with the `MEMKERNEL_` prefix.
-- **FR-006 Expiry (D5).** An expired lesson is not returned; receipts, the context diff and the purge treat it as D5
-  says.
-- **FR-007 Review outcomes (D2).** A human-review outcome is a new lesson that supersedes the reviewed one, with the
-  reviewer's `decision`. Whether it also carries a reviewer field, beside the `run_id` every record already carries
-  (harness foundations A2), is for the plan.
+- **FR-003 Query (D3).** Lessons can be retrieved with `recall`'s `lesson_filter`: component, task type, `repo`,
+  decision, applicability and a minimum confidence, ranked by `recall`'s relevance; each result carries its
+  confidence, so a caller can order by it. By the owner's instruction (2026-11-28), the filter is applied after the
+  vector search, in `recall`'s live filter, as `include_needs_review` is today, not as a store filter. (The filtered
+  fields are scalars, so a store filter would be possible; the instruction keeps the lesson rules in one place with
+  the other live-filter rules.) The search window widens until `top_k` lessons pass or the store is exhausted, as it
+  does for any filtered recall; that loop has no ceiling today, so a filter that matches few lessons can read the
+  whole store. The plan measures that cost on a library of realistic size. A candidate the filter leaves out is not
+  counted in the receipt's `excluded`, as a record that misses `type` or `tier` is not: it was not asked for.
+- **FR-004 Overlap (D2).** Overlapping lessons are found and reported by `consolidate`, under its own key; combining
+  them follows D2. What counts as an overlap (for example the same component and a similar proposed edit) is defined
+  in the plan.
+- **FR-005 Promotion (D5).** Which lessons become promotion candidates follows a configurable rule (#171: "Promotion
+  rules are configurable"), under a setting with the `MEMKERNEL_` prefix.
+- **FR-006 Expiry (D5, D11).** An expired lesson is not returned; receipts, the context diff and the purge treat it as
+  D5 says. A caller expires an existing lesson as D11 says.
+- **FR-007 Review outcomes (D2, D9).** A human-review outcome is a new lesson that supersedes the reviewed one, with
+  the reviewer's `decision`; its tier follows D9. Whether it also carries a reviewer field, beside the `run_id` every
+  record already carries (harness foundations A2), is for the plan.
 - **FR-008 Schema (D6, D7).** The schema is documented and versioned (#171's first acceptance criterion), with a
   Harness² usage example.
-- **FR-009 The caller's claims.** A lesson's `decision` and `confidence` are the caller's claims. memkernel stores
-  them and filters and lists by them; it never computes, checks or acts on them. Nothing in a lesson is applied
-  automatically: no edit is applied anywhere, no lesson is superseded, merged or promoted, and nothing is expired
-  except by its own `expires_at` or its tier's policy.
+- **FR-009 The caller's claims.** A lesson's `decision` and `confidence` are the caller's claims: memkernel never
+  computes or verifies them. It uses them only in the rules this spec states, and in no other way:
+  - `decision` must be one of the closed set (D10) and picks the tier a lesson is written in (D9);
+  - `confidence` selects lessons for `lesson_filter`'s minimum and for the promotion candidates (D5).
 
+  On the strength of either, memkernel never applies an edit anywhere, and never supersedes, merges, promotes,
+  expires or deletes a lesson. A lesson is expired only by its own `expires_at` or its tier's retention window, and
+  deleted only by `forget` or, for a short-term lesson, the purge.
 - **FR-010 Identity and dedup.** `retain` dedups a record into a live one with the same content, type and scope
-  (harness foundations B9), and a hit refreshes the existing record instead of writing a new one. For a lesson, the
-  identity is its content and its whole `lesson` object: a lesson dedups only into a live lesson whose content and
-  `lesson` object (compared canonically: keys sorted, lists in order) are both equal, in the same scope, so a retried
-  write of the same lesson is idempotent. Any difference makes a new record: the same proposed edit in another `repo`,
-  a review outcome with another `decision` or `confidence`, other evidence or another `task_ref`. A `retain` of a
-  lesson that names `supersedes` never dedups at all, so a review outcome is always a new record, also when it is
-  identical to the lesson it reviews or to another live lesson. How the comparison is stored (for example a hash of
-  the `lesson` object beside the content hash) is for the plan.
+  (harness foundations B9), and a hit refreshes the existing record instead of writing a new one. A lesson's identity
+  is all of:
+  - its content;
+  - its `lesson` object without `created_at`, compared canonically (keys sorted, lists in order);
+  - its scope;
+  - the tier it is written in (D9);
+  - the record it supersedes, if any.
+
+  A lesson dedups only into a live lesson equal in all five, so an exact retry is idempotent: a retried lesson, a
+  retried review outcome (same content, fields and `supersedes`) and a retried promotion each come back as the record
+  the first call wrote. Any difference makes a new record: the same proposed edit in another `repo`, another
+  `decision`, `confidence`, evidence, `task_ref` or `task_type`, and so on. A review outcome supersedes a record no
+  live lesson supersedes yet, so it is a new record even when its content and fields equal the reviewed lesson's. A
+  promotion (D5, D12) writes a lesson in the long-term tier from a short-term one, so it is a new record with
+  `promoted_from`; promoting a lesson that is already long-term returns it unchanged. How the comparison is stored
+  (for example a hash of the identity beside the content hash) is for the plan.
 - **FR-011 Where lessons appear.** Lessons appear only when asked for: in `recall` with `type="lesson"` or a
-  `lesson_filter`, in `get` by `ref_id`, and in `consolidate`'s lesson candidates and overlap reports (D2, D5). A
-  `recall` with neither leaves lessons out, without counting them in `excluded`. Lessons never appear in the hook
-  blocks (the startup context, the compact recovery and post-compact context, the promotion candidates the blocks
-  show), in `wiki_export` (`lesson` is not in its export map), or in supersede suggestions (`lesson` is not one of
-  the suggestion types, and suggestions are of the new record's own type).
+  `lesson_filter`; in `get` and `ask` by `ref_id`; and in `consolidate`'s lesson candidates and lesson overlap
+  report (D2, D5).
+  - A `recall` with neither leaves lessons out, without counting them in `excluded`.
+  - Lessons never appear in:
+    - the hook blocks (the startup context, the compact recovery and post-compact context, and the promotion
+      candidates the blocks show);
+    - `consolidate`'s ordinary `candidates` key, which is also the input to `synthesize=True`;
+    - health's near-duplicate check, whose counts reach the session-start block (overlap between lessons is the
+      lesson overlap report's job);
+    - `wiki_export` (`lesson` is not in its export map);
+    - supersede suggestions (`lesson` is not one of the suggestion types, and suggestions are of the new record's
+      own type).
 - **FR-012 Returned lessons are data.** A lesson's content and fields come back in `recall` and `get` results as
   JSON string values, as any memory's do; memkernel-0-8 leaves MCP results unchanged ("data the agent asked for").
-  Since lessons never reach a hook block (FR-011), memkernel injects no lesson text anywhere and adds no
-  `<stored-memory>` quoting. A harness that puts a lesson into a prompt is responsible for quoting it as data; the
-  README's Harness² example shows it.
+  memkernel puts no lesson text into a hook block or a wiki page (FR-011) and adds no `<stored-memory>` quoting. Two
+  paths do pass a lesson's text on:
+  - `ask(ref_id)` on a lesson sends its text to the configured reasoner, as for any memory a caller names;
+  - a harness that puts a lesson into a prompt is responsible for quoting it as data; the README's Harness² example
+    shows it.
 
 ## Constraints / What NOT to Build
 
 - No automatic edits to other repositories and no model-weight learning (#171, out of scope).
-- No new runtime dependency without an ADR; no change to H2's scope rules or to S4's "never automatic" rule unless
-  the owner decides otherwise in D1 or D2.
+- No new runtime dependency without an ADR; no change to H2's scope rules or to S4's "never automatic" rule.
+- The tier change of D9 is made in the build together with `docs/architecture/memory-tiers.md` and ADR-007, which
+  CLAUDE.md requires reading before tiers change.
 - The MCP tool count stays below 10; D3 adds no tool.
 - ChromaDB metadata stays scalar: lists are stored as comma-separated strings, except D7's evidence references and
   schema versions, which are JSON-encoded strings.
 
-## Decisions (D1–D8)
+## Decisions (D1–D12)
 
-The owner answered D1–D8 provisionally on 2026-11-28 (marked **Provisional**); D9 is open. They become final when the
-owner approves the spec; the plan follows them.
+The owner answered D1–D8 provisionally on 2026-11-28 (marked **Provisional**), and endorsed D9 (b) in the review of
+2026-11-29 on conditions this revision meets. D10–D12 are open. All become final when the owner approves the spec;
+the plan follows them.
 
 - **D1 The name for "how widely a lesson applies".** `scope` already means visibility. Options: (a) `applicability`;
   (b) `breadth`; (c) keep `scope` for lessons and rename nothing (two meanings of one key). **Provisional (owner): (a)
@@ -134,39 +168,40 @@ owner approves the spec; the plan follows them.
   It keeps history and provenance, and the human review gate the epic asks for ("Human review by default"). Overlap
   is reported by `consolidate`, so no new tool is needed for it.
 - **D3 The tool budget.** **Provisional (owner): no new tool, and one structured argument each, not a dozen new
-  ones.** A lesson is a memory of a new type, `lesson`. `retain` gains one optional argument, `lesson`, an object
-  holding the lesson's fields (component, decision, applicability, confidence, `expires_at`, `task_ref`, evidence
-  references, `evidence_schemas`, the versions map of D7, and `schema_version`, the version of this lesson's own
-  schema, D6; and `repo`, D8); the proposed edit is the memory's content. `recall` gains one optional
-  argument, `lesson_filter`, an object with the lesson filters (component, decision, applicability, minimum
-  confidence and `repo`, D8). Lessons are promoted by `promote`, removed by `forget`, and reported on by
-  `consolidate`. The MCP tool count stays at 9, and the pinned test (which pins tool names) is unchanged.
+  ones.** A lesson is a memory of a new type, `lesson`.
+  - `retain` gains one optional argument, `lesson`, an object holding the lesson's fields: component, `task_type`,
+    `repo`, decision, applicability, confidence, `expires_at`, `task_ref`, evidence references, `evidence_schemas`
+    (D7) and `schema_version` (D6). The proposed edit is the memory's content; `created_at` is memkernel's (FR-001).
+  - `recall` gains one optional argument, `lesson_filter`, an object with the lesson filters: component, `task_type`,
+    `repo`, decision, applicability and a minimum confidence.
+  - Lessons are promoted by `promote` (D12), removed by `forget`, and reported on by `consolidate`.
+
+  The MCP tool count stays at 9, and the pinned test (which pins tool names) is unchanged.
 - **D4 The task a lesson came from.** Options: (a) the same id as H1's `task_id`, which would make a lesson private to
   that task; (b) a separate data field, `task_ref`, that names the task the lesson came from and never decides who can
   read it. **Provisional (owner): (b).** Lessons exist to be reused on new tasks (US2). A caller can still write a
-  private lesson through H2's `scope`.
+  private lesson through H2's `scope`. The task's type is a separate field, `task_type` (FR-001): the epic's later
+  phases measure transfer between task types.
 - **D5 Confidence, expiry and the promotion path.** **Provisional (owner): as follows.** Promotion is by candidates
-  only: `consolidate` lists accepted lessons at or above a configured confidence (a `MEMKERNEL_` setting) as promotion
-  candidates, under their own key beside today's candidates (FR-011: never in a hook block), and the caller promotes;
-  nothing is promoted automatically. `confidence` is a number in [0, 1] set by the caller. Which tier a lesson starts
-  in is D9; it stays a lesson when promoted (long-term). `promote` makes a new record with `promoted_from`, as it does
-  today; nothing is changed in place. How it keeps the type and the lesson fields is for the plan, and so are the
-  setting's name and default.
+  only: `consolidate` lists accepted, short-term lessons at or above a configured confidence (a `MEMKERNEL_` setting)
+  as promotion candidates, under their own key beside today's candidates, and the caller promotes; nothing is
+  promoted automatically. `confidence` is a number in [0, 1] set by the caller. The tier a lesson is written in is
+  D9; `promote` turns an accepted short-term lesson into a long-term lesson, a new record with `promoted_from` (FR-010,
+  D12). The setting's name and default are for the plan.
   - **`expires_at`.** When set, the lesson is expired from that time, in every tier and also after promotion: the
     promoted copy keeps it (`promote` takes no expiry; a different one is a new lesson that supersedes the old), so
-    promotion never makes a lesson outlive its stated expiry. Lessons without `expires_at` follow their tier's policy
-    (long-term ones do not expire).
-  - **Recall and receipts.** An expired lesson is left out of `recall` and of the hook blocks, and a recall receipt
-    counts it under the existing exclusion reason `expired`, as it counts any expired memory; `empty_reason` follows
-    the existing rule.
+    promotion never makes a lesson outlive its stated expiry. A lesson without `expires_at` follows its tier: a
+    short-term lesson has a retention window, a long-term one does not expire.
+  - **Recall and receipts.** An expired lesson is left out of `recall`, and a recall receipt counts it under the
+    existing exclusion reason `expired`, as it counts any expired memory; `empty_reason` follows the existing rule.
   - **The context diff** (`eval/context-diff/diff.py`) judges a memory against the store now, and it already reports
     an expired record as `missing` ("no record, or expired"). It treats an expired lesson the same way: a lesson a run
     received while it was live, and which has expired since, is `missing`, whether or not its record is still kept.
     No new status is added.
   - **The record.** `expires_at` alone never deletes anything: the record stays until someone calls `forget`, so a
     stale lesson stops being returned without losing its history. The purge (`forget_expired`, run by `consolidate`)
-    keeps deleting short-term records past their tier's retention window, a short-term lesson included, as today; it
-    never deletes a long-term lesson.
+    keeps deleting short-term records past their retention window, an unpromoted accepted lesson included, as today;
+    it never deletes a long-term lesson.
 - **D6 Compatibility with the epic's other schemas.** The epic defines the harness patch schema (shared by rlm-studio,
   code-copilot-team and haa) and haa's trace schema in its Phase 0, and lists "Cross-repo schema churn | Schema
   versioning in Phase 0; shared contract tests". Options: (a) memkernel's experience schema is versioned on its own,
@@ -177,12 +212,12 @@ owner approves the spec; the plan follows them.
 - **D7 Evidence references.** **Provisional (owner): as written, with one versions map per lesson.** Evidence
   references are opaque strings: memkernel stores and returns them byte for byte and never parses, resolves or
   validates them. Each lesson records the versions of the other schemas its references follow as one map from schema
-  name to version (for example haa's trace schema and the contrast report's), as the caller gives it; memkernel stores
-  it and does not interpret it. Because ChromaDB metadata is scalar and lists are otherwise stored comma-separated,
-  both are stored as one JSON-encoded string each, so a reference may contain any character, commas included.
-  memkernel checks only the shape at the boundary: references must be a list of strings and the versions a map of
-  strings to strings, or `retain` raises `ValueError`. One map per lesson assumes a lesson's references of one
-  schema share its version.
+  name to version (`evidence_schemas`; for example haa's trace schema and the contrast report's), as the caller gives
+  it; memkernel stores it and does not interpret it. Because ChromaDB metadata is scalar and lists are otherwise
+  stored comma-separated, both are stored as one JSON-encoded string each, so a reference may contain any character,
+  commas included. memkernel checks only the shape at the boundary: references must be a list of strings and the
+  versions a map of strings to strings, or `retain` raises `ValueError`. One map per lesson assumes a lesson's
+  references of one schema share its version.
 - **D8 One library, or one per repository.** memkernel keeps one store per project; a Harness² library serves several
   repositories. Options: (a) one shared memkernel project for the library, with `repo` as a lesson field (in the
   `lesson` object and in `lesson_filter`); a harness reaches it through a memkernel server configured with the
@@ -190,27 +225,65 @@ owner approves the spec; the plan follows them.
   of the repository it is about. **Provisional (owner): (a).** `general` and `domain` lessons exist to be reused
   across repositories (US2), and memkernel has no recall across stores, so under (b) a lesson learned in one
   repository would never reach another. A repository's ordinary memories stay in its own store either way.
-- **D9 Tiers, and which lessons the purge may delete.** The owner's constraint: rejected and deferred lessons are
-  never purged; what did not work, or is waiting for review, is evidence a later task must still find. The purge
-  (`forget_expired`) deletes short-term records past their retention window, and the same window makes a short-term
-  record expired, so `recall` leaves it out. Options: (a) every lesson starts short-term, and the purge and the expiry
-  check both make an exception for rejected and deferred lessons; (b) the tier follows the decision at write: an
-  accepted lesson starts short-term, with its own retention setting (a `MEMKERNEL_` setting), and becomes long-term
-  only by promotion; a rejected or deferred lesson is written long-term, so it is never purged, has no retention
-  window and does not decay in ranking (its own `expires_at`, if set, still hides it, D5); (c) every lesson is
-  long-term. Recommended: **(b)**. It meets the constraint with the tiers as they work today, where (a) needs two
-  exceptions (an exempt but expired lesson would still be hidden without the second), and it keeps #171's promotion of
-  accepted lessons, which (c) removes. A review outcome is a new lesson (D2), so its tier follows its own decision.
-  `expires_at` (D5) still applies in every tier and still deletes nothing.
+- **D9 Tiers, and which lessons the purge may delete.** The owner's constraint: rejected and deferred lessons are never
+  purged; what did not work, or is waiting for review, is evidence a later task must still find (it also answers the
+  epic's open question "How long should rejected-edit lessons be retained?"). **Provisional (owner, review of
+  2026-11-29): (b), with the mechanism below.**
+  - **The tier follows the decision at write.** An accepted lesson is written short-term, with its own retention
+    setting (a `MEMKERNEL_` setting), and becomes long-term only by promotion. A rejected or deferred lesson is
+    written long-term: it is never purged, has no retention window and does not decay in ranking (its own
+    `expires_at`, if set, still hides it, D5).
+  - **A review outcome never drops below the lesson it supersedes.** A lesson that supersedes a long-term lesson is
+    written long-term, whatever its decision. Otherwise a reviewer who accepts a rejected lesson would make the
+    rejected one superseded and its accepted replacement short-term, so the purge would leave `recall` with neither.
+    The tier is therefore a function of the decision and the superseded record's tier only, so a retried review
+    outcome gets the same tier and dedups (FR-010). A record's tier never changes after it is written (nothing
+    updates it today, and this spec adds nothing that does).
+  - **The mechanism: the stored tier drives retention, decay and the purge.** Today a type has exactly one tier, and
+    retention and decay are computed from the type. Under (b), every record's stored `tier` decides its retention
+    window, its ranking decay and whether the purge may delete it; `TYPE_TIER` becomes the tier a record of that
+    type is written in, except for `lesson`, whose tier follows the two rules above. No existing record changes
+    behaviour: every non-lesson record is written in its type's tier, and a record without a stored tier loads its
+    type's tier (`storage/chroma.py:177`). The build amends `docs/architecture/memory-tiers.md` ("Every `MemoryType`
+    belongs to exactly one tier") and ADR-007 to say so.
+  - Options considered: (a) every lesson short-term, with exceptions in both the purge and the expiry check (an exempt
+    but expired lesson would still be hidden without the second); (c) every lesson long-term, which removes #171's
+    promotion of accepted lessons.
+- **D10 Validation at the boundary.** `retain` raises `ValueError`, and writes nothing, for a lesson that breaks a
+  rule. Recommended rules:
+  - `decision` is one of `accepted`, `rejected`, `deferred` (D9 depends on it); required.
+  - `component` is free text, required and not empty, and `lesson_filter` matches it exactly (case included), so
+    harnesses must agree on the spelling; the README lists #171's values (`system_prompt`, `guardrail`,
+    `memory`, `tool_guidance`, `script`, `subagent`, `skill`, `plugin`) as the convention. A closed set would need a
+    memkernel release for each new component the epic adds.
+  - `applicability` is one of `general`, `domain`, `repo`; `repo` is required when `applicability` is `repo`, and
+    optional otherwise.
+  - `type="lesson"` and the `lesson` argument go together on `retain`: one without the other is refused. On
+    `recall`, a `lesson_filter` with a `type` other than `lesson` is refused.
+  - `confidence`, when given, is a number in [0, 1]; `task_ref` and `task_type` are optional free text.
+  - `expires_at` may lie in the past: the lesson is written already expired and is hidden at once (D11 relies on it).
+- **D11 Expiring and demoting an existing lesson.** #171 asks to "expire or demote stale lessons", and its API list
+  has "expire". Recommended: both are review outcomes (D2). Under each, the old record is kept, superseded, and nothing
+  is changed in place.
+  - **To expire** a lesson, a caller retains a lesson that supersedes it with an `expires_at` of now or earlier; the
+    old lesson is then superseded and the new one expired, so neither is returned; both stay readable by `get`.
+  - **To demote** a lesson, a caller retains a lesson that supersedes it with a lower `confidence`, or with the
+    decision `deferred` or `rejected`.
+
+  There is no tier demotion: a long-term lesson never becomes short-term (D9).
+- **D12 Promote across types.** Today `promote` copies a memory into any type. Recommended: a lesson is promoted only
+  to `lesson`, and no other type is promoted to `lesson`; either crossing raises `ValueError`. Promoting a lesson to
+  `convention`, say, would put it in the hook blocks and `wiki_export`, against FR-011. A caller who wants a lesson to
+  become a project rule retains a `convention` of its own; nothing crosses automatically.
 
 ## Success Criteria (draft)
 
-- **SC-1** A lesson written with every #171 field reads back with the same values; a record from before this
-  feature loads with defaults.
+- **SC-1** A lesson written with every field reads back with the same values; `created_at` is set once and is
+  unchanged by an idempotent retry; a record from before this feature loads with defaults.
 - **SC-2** Replacing a lesson or recording a review outcome leaves the old record, superseded; `recall` returns only
-  the current one.
-- **SC-3** Retrieval for a component and task returns matching lessons ranked by relevance, each with its
-  confidence, with filters on decision, applicability and minimum confidence; a confidence equal to the minimum
+  the current one, also after the review outcome's `retain` is retried.
+- **SC-3** Retrieval returns matching lessons ranked by relevance, each with its confidence, with filters on
+  component, task type, `repo`, decision, applicability and minimum confidence; a confidence equal to the minimum
   passes, and a lesson without a confidence does not pass a confidence filter.
 - **SC-4** Overlapping lessons are reported; nothing is merged without a caller's retain.
 - **SC-5** Promotion candidates follow the configured rule, and `consolidate` promotes nothing itself. An expired
@@ -221,16 +294,23 @@ owner approves the spec; the plan follows them.
   as an empty list and an empty map.
 - **SC-7** The MCP tool count is unchanged (D3); the fast suite, ruff, `mypy --strict` and coverage pass; the
   schema is documented with a Harness² example.
-- **SC-8 (FR-009)** A lesson's `decision` and `confidence` come back as written and change nothing on their own: a
-  rejected lesson stays retrievable with a filter for it, and no lesson is superseded, merged, promoted or applied
-  without a caller's call.
-- **SC-9 (FR-010)** Retaining the same lesson twice returns one record; the same content with another `repo`,
-  `decision`, `confidence`, evidence or `task_ref` makes a new record; a review outcome identical to the lesson it
-  supersedes, or to another live lesson, is a new record, and the reviewed one is superseded.
+- **SC-8 (FR-009)** A lesson's `decision` and `confidence` come back as written and act only through the stated
+  rules: a rejected lesson stays retrievable with a filter for it, and no lesson is superseded, merged, promoted,
+  expired, deleted or applied without a caller's call, apart from the purge of an unpromoted short-term lesson.
+- **SC-9 (FR-010)** Retaining the same lesson twice returns one record, and so does retrying a review outcome or a
+  promotion; the same content with another `repo`, `decision`, `confidence`, evidence, `task_ref` or `task_type`
+  makes a new record; a review outcome equal in content and fields to the lesson it supersedes is a new record, and
+  the reviewed one is superseded; promoting a short-term lesson makes a long-term record with `promoted_from`.
 - **SC-10 (FR-011)** A `recall` without `type="lesson"` or `lesson_filter` returns no lesson and counts none; no hook
-  block, `wiki_export` or supersede suggestion contains a lesson, also a promoted (long-term) one.
+  block, `wiki_export`, supersede suggestion, ordinary `consolidate` candidate or health near-duplicate item contains
+  a lesson, also a promoted (long-term) one.
 - **SC-11 (FR-003, FR-001)** `lesson_filter` returns `top_k` matching lessons when the store has them, also when
   non-matching lessons rank above them; an `expires_at` with an offset is stored in UTC, and one without a time zone
   is refused.
 - **SC-12 (D9)** A rejected or deferred lesson is never deleted by the purge and has no retention window (only its
-  own `expires_at` hides it); an accepted lesson that is not promoted is purged after its retention window.
+  own `expires_at` hides it); an accepted lesson that is not promoted is purged after its retention window; an
+  accepted lesson that supersedes a rejected one is long-term; a non-lesson record's retention and decay are
+  unchanged.
+- **SC-13 (D10, D11, D12)** Each D10 rule refuses a breaking lesson with `ValueError` and writes nothing; a lesson
+  superseded by one with a past `expires_at` is no longer returned, and neither is its replacement; promoting a
+  lesson to another type, or another type to `lesson`, raises `ValueError`.
