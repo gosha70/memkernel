@@ -6,7 +6,8 @@ Two build PRs (P6): PR 1 is US1; PR 2 is US2–US6, after PR 1 merges.
 - [ ] `get_ttl_days`, `get_half_life_days`, `effective_ttl_days`, `is_expired`, `recency_score` take the record's
   tier; `memory_is_expired` and `retrieval/search.py` pass it (D9)
 - [ ] Tests: the stored tier, not the type, decides retention and decay; no write path changes the tier a record is
-  written in; the existing retention and decay tests pass unchanged (SC-12)
+  written in; a record with no stored tier keeps its type's retention and decay; the existing retention and decay
+  tests pass unchanged (SC-12)
 - [ ] `docs/architecture/memory-tiers.md` and ADR-007 (D9)
 
 ## US2: the record (PR 2)

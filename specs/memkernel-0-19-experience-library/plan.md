@@ -247,7 +247,9 @@ document and ADR-007, and their tests; PR 2 (US2–US6) changes the rest.
 `tests/e2e/test_mcp_roundtrip.py`: a lesson through MCP `retain` and `recall` with `lesson_filter`, and the pinned
 tool set unchanged (SC-7). Existing tests that pin retention and decay by type keep passing unchanged, which is the
 check that no other record changes. PR 1 adds tests that a record's stored tier, not its type, decides its retention
-and decay, and that no write path changes the tier a record is written in.
+and decay; that no write path changes the tier a record is written in; and that a record with no stored tier (a store
+from before 0.2) keeps its type's retention and decay, through the loader's fallback (`storage/chroma.py:177`) (the
+owner, 2026-11-29).
 
 The `expires_at` tests also pin the caller table: a short-term lesson past its `expires_at` but inside its retention
 window is not deleted by the purge and not listed by health as "expired, not yet purged", is left out of `recall` and
