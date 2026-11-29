@@ -1,7 +1,7 @@
 ---
 feature_id: memkernel-0-19-experience-library
 spec_mode: full
-status: draft
+status: approved
 date: 2026-11-28
 collaboration_mode: single
 origin:
@@ -23,12 +23,9 @@ origin:
 
 # Spec: the Harness² experience library (#171)
 
-Status: draft, in review, revised for the reviewer's two reviews of 2026-11-29 (at `710dcd6`, posted from the owner's
-account at the owner's instruction, and at `1414242`) and for the owner's answers of the same day. D1–D12 are
-provisional, and the owner confirmed the three rules added after accepting D10–D12 (marked **(added; confirmed by the
-owner, 2026-11-29)**). The owner's approval of the spec makes them final. Nothing is planned or built: the plan
-follows that approval. #171 supports the epic code-copilot-team#552 ("Define the **experience record schema** in
-`memkernel`", its Phase 0).
+Status: approved by the owner, who merged PR #173 (`8d77704`, 2026-11-29); D1–D12 and the three rules marked **(added;
+confirmed by the owner, 2026-11-29)** are final. The plan is `plan.md`. #171 supports the epic code-copilot-team#552
+("Define the **experience record schema** in `memkernel`", its Phase 0).
 
 ## What memkernel does today (`main` at `80cfe1c`)
 
