@@ -72,7 +72,11 @@ def test_a_short_term_record_of_a_type_with_no_retention_setting_never_expires_b
         for tier in (MemoryTier.SHORT_TERM, MemoryTier.WORKING):
             assert get_ttl_days(memory_type, settings, tier=tier) is None
             assert not memory_is_expired(_memory(memory_type, tier, OLD), settings)
-    assert get_half_life_days(MemoryType.DECISION, settings, tier=MemoryTier.SHORT_TERM) == 7.0
+        assert get_half_life_days(MemoryType.DECISION, settings, tier=MemoryTier.SHORT_TERM) == 7.0
+    assert get_half_life_days(MemoryType.DECISION, settings, tier=MemoryTier.WORKING) == settings.task_ttl_hours / 48.0
+    now = datetime.now(UTC)
+    for tier in (MemoryTier.SHORT_TERM, MemoryTier.WORKING):
+        assert recency_score(MemoryType.DECISION, now - timedelta(days=1), settings, now=now, tier=tier) < 1.0
 
 
 def test_the_purge_and_recall_follow_the_stored_tier() -> None:
@@ -127,6 +131,13 @@ def test_no_write_path_changes_the_tier_a_record_is_written_in() -> None:
         ref = svc.retain(f"A {memory_type.value} worth keeping.", memory_type)
         stored = svc.get(ref, touch=False)
         assert stored is not None and stored.tier == tier_of(memory_type), memory_type
+    task = svc.get(svc.retain("Finish the migration script today.", MemoryType.TASK), touch=False)
+    assert task is not None and task.tier == tier_of(MemoryType.TASK) == MemoryTier.WORKING
+    source = "def add(a, b):\n    return a + b\n\n\ndef sub(a, b):\n    return a - b\n"
+    code = svc.retain(source, MemoryType.CODE, source="src/calc.py")
+    for record in svc._vector_store.list_all():  # the code record and its chunks too
+        assert record.tier == tier_of(record.type), (record.ref_id, record.type)
+    assert any(r.ref_id == code for r in svc._vector_store.list_all())
     docs_svc, _, store = _build()
     summary = docs_svc.retain(_long_document(), MemoryType.DOCUMENT, source="specs/x.md")
     stored_summary = docs_svc.get(summary, touch=False)
