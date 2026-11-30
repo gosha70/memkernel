@@ -53,10 +53,18 @@ superseded, never decayed; experiences decay; working state is ephemeral.**
             └──────────────────────────────────────────────────────────┘
 ```
 
-Every `MemoryType` belongs to exactly one tier (`TYPE_TIER` in
+Every `MemoryType` is written in one tier (`TYPE_TIER` in
 `core/models.py`). Callers choose a type; the tier, default importance and
 decay policy follow. This keeps the MCP surface small (the agent never
 reasons about tiers unless it wants to filter by one).
+
+A record's stored `tier` is what its retention window and its recency decay
+are computed from (memkernel-0-19-experience-library D9; ADR-007's note).
+Every record is written in its type's tier, and a record without a stored
+tier (a store from before 0.2) loads its type's, so the two agree for every
+record today. A short-term or working record of a type with no retention
+setting has no retention window: it never expires by tier and the purge
+never deletes it; it still decays as its tier does.
 
 ### Why the slow/fast split matters (HRM, TRM)
 

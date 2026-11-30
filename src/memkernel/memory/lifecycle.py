@@ -21,16 +21,19 @@ from memkernel.memory.types import get_half_life_days, get_ttl_days
 
 if TYPE_CHECKING:
     from memkernel.config import MemKernelSettings
-    from memkernel.core.models import Memory, MemoryType
+    from memkernel.core.models import Memory, MemoryTier, MemoryType
 
 
 def effective_ttl_days(
     memory_type: MemoryType,
     access_count: int,
     settings: MemKernelSettings,
+    *,
+    tier: MemoryTier | None = None,
 ) -> float | None:
-    """Return the retention window in days after access-based reinforcement, or None for no expiry."""
-    base = get_ttl_days(memory_type, settings)
+    """Return the retention window in days after access-based reinforcement, or None for no expiry. ``tier`` is the
+    record's stored tier (default: the type's)."""
+    base = get_ttl_days(memory_type, settings, tier=tier)
     if base is None:
         return None
     return base * (1.0 + settings.access_boost * max(0, access_count))
@@ -42,13 +45,16 @@ def is_expired(
     settings: MemKernelSettings,
     access_count: int = 0,
     last_accessed: datetime | None = None,
+    *,
+    tier: MemoryTier | None = None,
 ) -> bool:
     """Return True if the memory has exceeded its (reinforced) retention window.
 
     The clock starts at the later of ``timestamp`` and ``last_accessed`` so a
-    recall refreshes the memory the way rehearsal does.
+    recall refreshes the memory the way rehearsal does. ``tier`` is the record's
+    stored tier (default: the type's).
     """
-    ttl_days = effective_ttl_days(memory_type, access_count, settings)
+    ttl_days = effective_ttl_days(memory_type, access_count, settings, tier=tier)
     if ttl_days is None:
         return False
     anchor = timestamp
@@ -59,13 +65,14 @@ def is_expired(
 
 
 def memory_is_expired(memory: Memory, settings: MemKernelSettings) -> bool:
-    """Convenience wrapper over :func:`is_expired` for a full Memory record."""
+    """Convenience wrapper over :func:`is_expired` for a full Memory record, judged by its stored tier."""
     return is_expired(
         memory.type,
         memory.timestamp,
         settings,
         access_count=memory.access_count,
         last_accessed=memory.last_accessed,
+        tier=memory.tier,
     )
 
 
@@ -75,13 +82,16 @@ def recency_score(
     settings: MemKernelSettings,
     last_accessed: datetime | None = None,
     now: datetime | None = None,
+    *,
+    tier: MemoryTier | None = None,
 ) -> float:
     """Return a recency factor in (0, 1]: exponential decay with a per-tier half-life.
 
     Long-term memories have no recency decay (always 1.0) — a convention that
-    was set two years ago is as relevant as one set yesterday.
+    was set two years ago is as relevant as one set yesterday. ``tier`` is the
+    record's stored tier (default: the type's).
     """
-    half_life = get_half_life_days(memory_type, settings)
+    half_life = get_half_life_days(memory_type, settings, tier=tier)
     if half_life is None or half_life <= 0:
         return 1.0
     anchor = timestamp
