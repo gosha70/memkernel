@@ -9,9 +9,11 @@ origin:
   urls:
     - https://github.com/gosha70/memkernel/issues/90
     - https://github.com/gosha70/memkernel/issues/17
+    - https://github.com/gosha70/memkernel/issues/167
     - https://github.com/gosha70/wiki-studio/blob/b99484abb13b1be9c7d1268ecfdab944a03440aa/eval/composition/design.md
   transcripts:
     - specs/memkernel-0-16-lifecycle-corrections/origin/2026-11-18-issues-90-17.md
+    - specs/memkernel-0-16-lifecycle-corrections/origin/2026-12-01-issue-167.md
   origin_claim: |
     #90: "Lifecycle suite: a discriminating lc-wiki task set and a governed-composition arm." The 0.5.0 lc-wiki group
     is at ceiling because the wiki carries the answer into every arm; the next measurement needs tasks the negative
