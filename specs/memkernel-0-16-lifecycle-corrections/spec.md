@@ -50,7 +50,8 @@ measured run happens without a preregistration and a budget the owner approves (
 - **FR-004 The composition arm (D2, D3).** A new versioned arm, `memkernel_governed`, pinned to its wiki-studio and
   memkernel versions, with a scripted curator under a preregistered, hashed policy (#90 §3.3), and an oracle curator
   run beside it as the upper bound. The gate-record check of #90 §3.4 runs on its end state; breaches are counted
-  in its result.
+  in its result. The preregistration names both versions exactly, with wiki-studio's wheel sha256 (amendment C2,
+  #167).
 - **FR-005 A per-group token table** in the report, so costs compare within a group (#90 dependency 3).
 - **FR-006 The preregistration and budget** (D5): hypotheses, arms, the calibrated set, checkers, model and
   versions, exclusions, the analysis, and the cost, frozen and approved before the measured run.
@@ -91,6 +92,8 @@ measured run happens without a preregistration and a budget the owner approves (
 - **SC-3** The gate-record check flags a page landed without a receipt or an approval, on a fixture.
 - **SC-4** The report has a per-group token table.
 - **SC-5** The suite's own tests, ruff and mypy pass.
+- **SC-6** The measured run's report states the composition arm's gate-record result (its count of landed pages
+  missing a gate record, and how they are scored) and each chain's calibration outcome (amendment C3, #167).
 
 ## Decisions (the owner's, 2026-11-19)
 
@@ -107,7 +110,7 @@ measured run happens without a preregistration and a budget the owner approves (
   all exercised with the stub agent in CI. The calibration and the measured run come after, each with a
   preregistration and a budget the owner approves; approving this spec authorizes no paid run.
 - **D6 #17:** the measured run's report answers #17's remaining question (scenarios that can separate the arms).
-  Close #17 when that report is published.
+  Close #17 when that report is published. The same report's link goes to wiki-studio #75 (amendment C1, #167).
 - **D7 The chain count: plan on 12 chains.** Eight reach significance only when every chain favours one arm (FR-006's
   arithmetic: 8 of 8 gives p ≈ 0.008, 7 of 8 p ≈ 0.07; with 12, 10 of 12 gives p ≈ 0.04). The four added chains
   follow #90 §2.1 and are written before the calibration; the preregistration states the final count.
@@ -267,3 +270,56 @@ between the options put to them; the rest are fixes within the spec.
     arms cannot run in it until it gains wiki-studio 0.10.0 for memkernel's governed mode and the curator.
     Meanwhile the image's demo leaves them out and says so. The report's primary endpoint still fixes the
     treatment as `memkernel`.
+
+## Amendments for #167 (the owner, 2026-11-26)
+
+The owner filed gosha70/memkernel#167 to amend this approved spec in three places, so that the measured run closes
+wiki-studio's tracking issue and pins what it measures. These amendments change spec and task text only. The arms,
+the chain count, D5's budget rule and everything wiki-studio owns stay as they are. The owner approves them by
+merging the PR that adds them.
+
+- **C1 Close the loop on wiki-studio #75 (next to D6).**
+  - gosha70/wiki-studio#75 tracks this measurement on wiki-studio's side. It closes when a preregistered measured run
+    on a calibrated task set is published.
+  - When the measured run's report is published, its link is posted on wiki-studio #75 with the calibration result
+    and the `memkernel_governed` arm's gate-record result (C3). That makes the close on #75 mechanical.
+  - D6 still closes memkernel #17 on the same report.
+- **C2 Pin the governed arms' wiki-studio and memkernel (amends FR-004 and FR-006).**
+  - **Why:** `memkernel[wiki]` accepts wiki-studio `>=0.7.0,<1` (`pyproject.toml`). wiki-studio released four
+    versions from 0.8.1 (2026-11-04) to 0.10.0 (2026-11-18). By #167's date its `main` branch carried version 0.11.0,
+    which has no tag or release; PyPI's latest is 0.10.0 on 2026-12-01.
+  - **What the preregistration names:**
+    - for `memkernel_governed`, and for `memkernel_governed_oracle` beside it, the exact wiki-studio version and its
+      wheel's sha256, as the frozen `wiki_studio` arm pins its files (`arms/wiki_studio/config.frozen.json` and its
+      hashed `requirements.txt`). #167 names `memkernel_governed`; the oracle arm is included because it shares that
+      arm's `cli_pin` and runs in the same measured run;
+    - the memkernel version and code SHA the arms run.
+  - **The library as well as the CLI:**
+    - **What the run checks today:** only the curator CLI's `--version` against the arm's `cli_pin`
+      (`runner.py`, `check_cli_pin`).
+    - **What it does not check:** export, governed import and the gate check use whatever `wiki_studio` the memkernel
+      Python has.
+    - **The amendment:** the pin covers that library too. A paid run also checks `wiki-studio`'s installed version
+      under `--memkernel-python` against the same version, the arm's `cli_pin`, and refuses to start on a mismatch or
+      when the library cannot be found.
+    - **Sources:** the wiki-studio-side review on #166, section 2. #168 step 0 leaves this to #167.
+    - **When it is built:** the check is code, so it is a task (tasks.md, US4), built before the measured run.
+  - **How the wheel's sha256 is enforced (the PR #176 review):** a version string does not show which wheel was
+    installed, since two builds can report the same version. So the sha256 is an install constraint, not only a
+    record:
+    - The image installs wiki-studio, both the library in memkernel's environment and the curator CLI's own, from
+      a requirements file that names the preregistered version and wheel sha256, with `pip install
+      --require-hashes`. The frozen `wiki_studio` arm's CLI is installed this way today (`calibration/Dockerfile`).
+      A wheel with any other hash fails the image build.
+    - The sha256 in that file equals the preregistration's. A unit test checks the file against the arm's `cli_pin`
+      and the Dockerfile's use of it, as `tests/unit/test_lifecycle_arms.py` does for the frozen arm's file, and the
+      preregistration records the file's sha256.
+    - The image's `/opt/environment.txt` records each venv's `pip freeze`, and `run.sh` already copies it into each
+      run, so the run shows which wiki-studio it used.
+    - Before a paid run, the runner checks both versions against `cli_pin`, as above. Paid runs start only in that
+      image (A2), so the version check confirms the hash-verified install is the one in use.
+- **C3 The gate check and the calibration in the measured run's report (adds SC-6).** SC-3 proves the gate-record
+  check flags a bad page on a fixture. The measured run's report also states:
+  - for the composition arm, the landed pages missing a receipt, an approval record or an approved `review_state`,
+    each counted on its own as well as in total, and how such pages are scored;
+  - the calibration outcome for each chain.
