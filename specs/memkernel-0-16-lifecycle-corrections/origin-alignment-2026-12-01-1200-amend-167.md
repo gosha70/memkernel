@@ -27,3 +27,12 @@ Mismatches:
 
 Verdict: aligned
 Confidence: high
+
+Revision after the PR #176 review (pasted by the owner, 2026-12-01; not yet the owner's decision):
+  - C2 now says how the wheel's sha256 is enforced: the image installs the library and the curator CLI with
+    `pip install --require-hashes` from a file carrying the preregistered sha256, as the frozen arm's CLI is installed
+    today, and the run checks both versions. A task is added (with #168 step 0).
+  - C3 counts pages missing a receipt, an approval record or an approved `review_state` each on its own and in total
+    (the review's non-blocking suggestion).
+  - Both stay within #167: they make amendment 2's "pins its files" and amendment 3's counts precise. No arm,
+    chain-count, budget-rule or wiki-studio change; no code.

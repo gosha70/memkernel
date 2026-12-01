@@ -304,8 +304,22 @@ merging the PR that adds them.
       when the library cannot be found.
     - **Sources:** the wiki-studio-side review on #166, section 2. #168 step 0 leaves this to #167.
     - **When it is built:** the check is code, so it is a task (tasks.md, US4), built before the measured run.
+  - **How the wheel's sha256 is enforced (the PR #176 review):** a version string does not show which wheel was
+    installed, since two builds can report the same version. So the sha256 is an install constraint, not only a
+    record:
+    - The image installs wiki-studio, both the library in memkernel's environment and the curator CLI's own, from
+      a requirements file that names the preregistered version and wheel sha256, with `pip install
+      --require-hashes`. The frozen `wiki_studio` arm's CLI is installed this way today (`calibration/Dockerfile`).
+      A wheel with any other hash fails the image build.
+    - The sha256 in that file equals the preregistration's. A unit test checks the file against the arm's `cli_pin`
+      and the Dockerfile's use of it, as `tests/unit/test_lifecycle_arms.py` does for the frozen arm's file, and the
+      preregistration records the file's sha256.
+    - The image's `/opt/environment.txt` records each venv's `pip freeze`, and `run.sh` already copies it into each
+      run, so the run shows which wiki-studio it used.
+    - Before a paid run, the runner checks both versions against `cli_pin`, as above. Paid runs start only in that
+      image (A2), so the version check confirms the hash-verified install is the one in use.
 - **C3 The gate check and the calibration in the measured run's report (adds SC-6).** SC-3 proves the gate-record
   check flags a bad page on a fixture. The measured run's report also states:
-  - for the composition arm, the count of landed pages missing a receipt, an approval record or an approved
-    `review_state`, and how such pages are scored;
+  - for the composition arm, the landed pages missing a receipt, an approval record or an approved `review_state`,
+    each counted on its own as well as in total, and how such pages are scored;
   - the calibration outcome for each chain.

@@ -16,7 +16,11 @@
 - [ ] A paid run checks the `wiki-studio` library's version under `--memkernel-python` against the governed arm's
   `cli_pin`, as `check_cli_pin` checks the CLI, and refuses to start on a mismatch or a missing library (C2; code,
   built before the measured run)
+- [ ] The image installs the governed arms' wiki-studio library and curator CLI from a requirements file with the
+  preregistered wheel sha256, using `pip install --require-hashes`; a unit test pins the file, and an image build
+  with a wrong hash fails (C2; with #168 step 0)
 - [ ] The measured run's report states the composition arm's count of landed pages missing a receipt, an approval
-  record or an approved `review_state`, how such pages are scored, and each chain's calibration outcome (C3, SC-6)
+  record or an approved `review_state`, each counted on its own and in total, how such pages are scored, and each
+  chain's calibration outcome (C3, SC-6)
 - [ ] When the measured run's report is published, post its link on gosha70/wiki-studio#75 with the calibration
   result and the governed arm's gate-record result (C1, next to D6)
