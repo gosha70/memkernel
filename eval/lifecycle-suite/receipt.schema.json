@@ -119,7 +119,7 @@
             "required": ["page", "reason"],
             "properties": {
               "page": {"type": "string"},
-              "reason": {"type": "string", "enum": ["no_receipt", "no_archive", "no_approval"]}
+              "reason": {"type": "string", "enum": ["no_receipt", "no_archive", "no_approval", "deleted"]}
             }
           }
         },

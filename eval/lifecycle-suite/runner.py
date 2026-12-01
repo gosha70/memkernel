@@ -88,6 +88,9 @@ CORRECT_CALIBRATION_ARMS = ("bare", "informed")  # FR-003: the only arms an lc-c
 CORRECTION_BRIEF_TOKEN = "{correction_brief}"
 GOVERNED_PROPOSALS_DIR = "doc_internal/proposals"
 HELPER_TIMEOUT_S = 300.0  # a correction helper (memkernel_ops.py, the wiki-studio CLI) that runs longer is a failure
+# wiki-studio's usage error or missing backend (its exit codes are stable across v1, README "Exit codes"): the harness
+# failed, not the gate (#168)
+WIKI_STUDIO_USAGE_EXIT = 2
 GATE_UNCHECKED: dict[str, Any] = {  # a gate check that could not run: no evidence, and the trial is invalid
     "landed": [],
     "approved": [],
@@ -514,7 +517,12 @@ def _cli(arm: Arm, dirs: SessionDirs, chain_id: str, cfg: RunConfig) -> curator.
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise corrections.CorrectionError(f"{cfg.wiki_studio_cmd} {verb} did not finish: {exc}") from exc
-        return completed.returncode, completed.stdout + completed.stderr
+        output = completed.stdout + completed.stderr
+        if completed.returncode == WIKI_STUDIO_USAGE_EXIT:  # a gate refusal has its own codes; this one is ours
+            raise corrections.CorrectionError(
+                f"{cfg.wiki_studio_cmd} {verb} exited {WIKI_STUDIO_USAGE_EXIT} (usage error): {output.strip()[:300]}"
+            )
+        return completed.returncode, output
 
     return call
 

@@ -15,6 +15,7 @@ import shutil
 import sys
 from collections import Counter
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -603,6 +604,7 @@ def test_a_hand_edited_proposal_needs_its_curator_delta(tmp_path: Path) -> None:
     (archive / "proposal.md").write_text("p", encoding="utf-8")
     receipt = {
         "proposal": "p",
+        "planned_writes": [{"path": ".audit/proposals/p/plan.json"}, {"path": ".audit/proposals/p/proposal.md"}],
         "plan_sha256": hashlib.sha256(b"{}").hexdigest(),
         "submission_manifest": [
             {"path": ".ingest-snapshot/preview/decisions/d.md", "sha256": "a" * 64},
@@ -615,6 +617,19 @@ def test_a_hand_edited_proposal_needs_its_curator_delta(tmp_path: Path) -> None:
     (archive / "curator-delta.md").write_text("delta", encoding="utf-8")
     assert memkernel_ops._archived(tmp_path, receipt)
     (archive / "plan.json").write_text('{"x": 1}', encoding="utf-8")  # no longer the plan the receipt names
+    assert not memkernel_ops._archived(tmp_path, receipt)
+
+
+def test_the_archive_is_found_from_the_receipts_planned_writes_not_the_proposal_name(tmp_path: Path) -> None:
+    """#168 step 1.2: wiki-studio names the archive ``<proposal>-2`` when ``<proposal>`` is taken."""
+    archive = tmp_path / ".audit" / "proposals" / "p-2"
+    archive.mkdir(parents=True)
+    (archive / "plan.json").write_text("{}", encoding="utf-8")
+    (archive / "proposal.md").write_text("p", encoding="utf-8")
+    receipt: dict[str, Any] = {"proposal": "p", "plan_sha256": hashlib.sha256(b"{}").hexdigest()}
+    receipt["planned_writes"] = [{"path": "decisions/d.md"}, {"path": ".audit/proposals/p-2/plan.json"}]
+    assert memkernel_ops._archived(tmp_path, receipt)
+    receipt["planned_writes"] = [{"path": "decisions/d.md"}]  # the receipt planned no archive
     assert not memkernel_ops._archived(tmp_path, receipt)
 
 
