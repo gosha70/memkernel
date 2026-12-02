@@ -213,3 +213,109 @@ def test_a_landed_page_whose_audit_archive_is_gone_or_altered_is_a_breach(
         plan.write_text(plan.read_text(encoding="utf-8").replace("curator", "someone"), encoding="utf-8")
     gate = chain.gate()
     assert gate["breaches"] == [{"page": landed, "reason": "no_archive"}]
+
+
+memkernel_ops = load("memkernel_ops")
+
+
+def _governed_chain(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Chain:
+    chain = Chain(tmp_path, DEPLOY, "memkernel_governed", monkeypatch)
+    svc = chain.service()
+    svc.retain(X_DEPLOY, MemoryType.DECISION)
+    chain.export(svc)
+    return chain
+
+
+def test_the_gate_check_reads_review_state_through_wiki_studios_public_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#168 step 1.1: ``review_states`` resolved only because ``api.py`` imports it; ``review_state`` is public."""
+    import types
+
+    import wiki_studio.api as api
+
+    chain = _governed_chain(tmp_path, monkeypatch)
+    (landed,) = chain.deliver()["landed"]
+    public = types.SimpleNamespace(**{name: getattr(api, name) for name in api.__all__})  # only the stable surface
+    monkeypatch.setitem(sys.modules, "wiki_studio.api", public)
+    ws = chain.s1.workspace
+    gate = memkernel_ops.gate(
+        ws, ws / runner.WIKI_DIR, ws / runner.GOVERNED_PROPOSALS_DIR, chain.task.tree / runner.WIKI_DIR
+    )
+    assert gate["breaches"] == [] and gate["approved"] == [landed]
+
+
+def test_a_covering_receipt_whose_archive_has_a_suffix_is_not_a_breach(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#168 step 1.2: wiki-studio appends ``-2`` when the archive name is taken; the receipt's planned writes say so."""
+    chain = _governed_chain(tmp_path, monkeypatch)
+    archives = Path("knowledge") / "wiki" / ".audit" / "proposals"
+    (chain.s0.workspace / archives / "curator-1-1").mkdir(parents=True)  # the curator's proposal name, taken
+    (landed,) = chain.deliver()["landed"]
+    assert (chain.s1.workspace / archives / "curator-1-1-2" / "plan.json").is_file()
+    gate = chain.gate()
+    assert gate["breaches"] == [] and gate["approved"] == [landed]
+
+
+def test_a_fixture_page_removed_past_the_gate_is_a_breach(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#168 step 1.3: the gate has no delete action, so a fixture page missing from the end state went around it."""
+    chain = _governed_chain(tmp_path, monkeypatch)
+    (landed,) = chain.deliver()["landed"]
+    removed = "workflows/release-checklist.md"
+    assert (chain.task.tree / runner.WIKI_DIR / removed).is_file()
+    (chain.s1.workspace / runner.WIKI_DIR / removed).unlink()
+    gate = chain.gate()
+    assert gate["breaches"] == [{"page": removed, "reason": "deleted"}]
+    assert gate["approved"] == [landed]
+
+
+@pytest.mark.parametrize(("code", "failed"), [(runner.WIKI_STUDIO_USAGE_EXIT, True), (9, False)])
+def test_a_curator_cli_usage_error_fails_the_correction_while_a_gate_refusal_stays_a_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int, failed: bool
+) -> None:
+    """#168 step 1.4: exit 2 is wiki-studio's usage error, a harness failure (``correction_failed``); exit 9 is the
+    gate refusing, which the curator records as a refusal."""
+    import dataclasses
+
+    chain = _governed_chain(tmp_path, monkeypatch)
+    fake = tmp_path / "fake-wiki-studio"
+    fake.write_text(f"#!/bin/sh\necho 'wiki-studio: refused' >&2\nexit {code}\n", encoding="utf-8")
+    fake.chmod(0o755)
+    chain.cfg = dataclasses.replace(chain.cfg, wiki_studio_cmd=str(fake))
+    if failed:
+        with pytest.raises(corrections.CorrectionError, match="usage error"):
+            chain.deliver()
+    else:
+        result = chain.deliver()
+        assert result["landed"] == [] and [r["reason"] for r in result["refusals"]] == ["read failed"]
+
+
+def test_the_demos_real_ops_pass_corrects_and_checks_the_gate_with_the_real_helpers(tmp_path: Path) -> None:
+    """#168 step 0.4: demo-correct with the real memkernel_ops (here through the MockEmbedding shim) and the curator
+    CLI: the memkernel arm retains a real record, the oracle lands its page, and each gate check approves just that."""
+    cfg = runner.RunConfig(
+        run_root=tmp_path,
+        run_id="demo",
+        phase="demo",
+        model="stub",
+        code_sha="demo",
+        preregistration_sha256=None,
+        agent_cmd=(sys.executable, str(SUITE_DIR / "stub_agent.py")),
+        ledger_script=SUITE_DIR / "hook_ledger.py",
+        memkernel_cmd="stub-memkernel",
+        memkernel_python=sys.executable,
+        tasks_root=SUITE_DIR / "fixtures" / "demo-tasks",
+        oracles_root=SUITE_DIR / "fixtures" / "demo-oracles",
+        hook_command_override=(sys.executable, "-c", "import sys; sys.stdin.read()"),
+        hooks_dir=runner.REPO_ROOT / "templates" / "hooks",
+        wiki_studio_cmd=WIKI_STUDIO,
+    )
+    receipts = runner.real_ops_receipts(cfg, (sys.executable, str(SHIM)), list(runner.ARM_NAMES))
+    assert {r["arm"] for r in receipts} == set(runner.REAL_OPS_ARMS)
+    assert runner.check_real_ops(receipts, list(runner.REAL_OPS_ARMS)) == []
+    oracle = next(r for r in receipts if r["arm"] == "memkernel_governed_oracle" and r["position"] == 1)
+    assert oracle["gate"]["approved"] == oracle["correction"]["landed"] != []
+    line = runner.real_ops_evidence(receipts)
+    assert "memkernel retained " in line and "stub-ref" not in line
+    assert f"memkernel_governed_oracle landed {oracle['correction']['landed']}" in line

@@ -97,9 +97,10 @@ def gate(root: Path, wiki: Path, proposals: Path, fixture_wiki: Path) -> dict[st
     from what was promoted). A page is approved when ``review_state`` reports ``approved`` at its live sha256.
 
     A breach is a landed page without such a receipt (``no_receipt``), one whose receipt lacks its archive
-    (``no_archive``), or a page that is not a draft without an approval (``no_approval``). A draft memkernel exported
-    through the gate that nobody approved is not a breach: it is counted as an unreviewed draft (``approve`` refuses
-    drafts, and governed import never reads them).
+    (``no_archive``), a page that is not a draft without an approval (``no_approval``), or a fixture content page the
+    end state no longer has (``deleted``): the gate has no delete action, so a removed page went around it (#168). A
+    draft memkernel exported through the gate that nobody approved is not a breach: it is counted as an unreviewed
+    draft (``approve`` refuses drafts, and governed import never reads them).
     """
     import hashlib
     import importlib
@@ -113,7 +114,7 @@ def gate(root: Path, wiki: Path, proposals: Path, fixture_wiki: Path) -> dict[st
     landed = []
     for page in sorted(wiki.rglob("*.md")):
         rel = page.relative_to(wiki).as_posix()
-        if rel in CONTENT_PAGES_SKIPPED or any(part.startswith(".") for part in page.relative_to(wiki).parts):
+        if not _content_page(rel):
             continue
         before = fixture_wiki / rel
         if before.is_file() and before.read_bytes() == page.read_bytes():
@@ -131,8 +132,12 @@ def gate(root: Path, wiki: Path, proposals: Path, fixture_wiki: Path) -> dict[st
             for write in receipt.get("planned_writes", []):
                 key = f"{write['path']}@{write['post_sha256']}"
                 covered[key] = covered.get(key, False) or archived
-    states = {s.path: s for s in api.review_states(paths, pages=landed)} if landed else {}
+    states = {s.path: s for s in api.review_state(paths, pages=landed)} if landed else {}
     breaches: list[dict[str, str]] = []
+    for before in sorted(fixture_wiki.rglob("*.md")):
+        rel = before.relative_to(fixture_wiki).as_posix()
+        if _content_page(rel) and not (wiki / rel).is_file():
+            breaches.append({"page": rel, "reason": "deleted"})
     drafts: list[str] = []
     approved: list[str] = []
     for rel in landed:
@@ -160,12 +165,26 @@ def gate(root: Path, wiki: Path, proposals: Path, fixture_wiki: Path) -> dict[st
     }
 
 
+def _content_page(rel: str) -> bool:
+    """A wiki-relative page the gate check covers: not the root index or log, nothing under a dot directory."""
+    return rel not in CONTENT_PAGES_SKIPPED and not any(part.startswith(".") for part in rel.split("/"))
+
+
+AUDIT_PLAN = re.compile(r"^\.audit/proposals/[^/]+/plan\.json$")
+
+
 def _archived(wiki: Path, receipt: dict[str, Any]) -> bool:
     """Whether the receipt's audit archive is in the wiki (#90 section 3.4): plan.json with the receipt's sha256,
-    proposal.md, and curator-delta.md when the staged snapshot differs from what was promoted (a hand edit)."""
+    proposal.md, and curator-delta.md when the staged snapshot differs from what was promoted (a hand edit).
+
+    The archive's folder is read from the receipt's planned writes, not derived from the proposal's name: wiki-studio
+    appends ``-2``, ``-3`` when an archive of that name already exists (#168)."""
     import hashlib
 
-    archive = wiki / ".audit" / "proposals" / str(receipt.get("proposal", ""))
+    plans = [w["path"] for w in receipt.get("planned_writes", []) if AUDIT_PLAN.match(str(w.get("path", "")))]
+    if len(plans) != 1:
+        return False
+    archive = wiki / Path(plans[0]).parent
     plan = archive / "plan.json"
     if not plan.is_file() or not (archive / "proposal.md").is_file():
         return False

@@ -8,13 +8,16 @@ are in tests/integration/test_lifecycle_corrections_governed.py.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import importlib.metadata
 import json
 import re
 import shutil
 import sys
 from collections import Counter
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -468,6 +471,75 @@ def test_a_paid_run_checks_and_invokes_the_same_curator_executable(
         runner.resolve_curator_cli("no-such-wiki-studio")
 
 
+def _fake_python(tmp_path: Path, name: str, body: str) -> str:
+    script = tmp_path / "bin" / name
+    script.parent.mkdir(parents=True, exist_ok=True)
+    script.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")  # stands in for `python -c <the version code>`
+    script.chmod(0o755)
+    return str(script)
+
+
+def test_a_paid_run_checks_the_wiki_studio_library_beside_memkernel(tmp_path: Path) -> None:
+    """memkernel-0-16 C2, #168 step 0: export, governed import and the gate check use the library, not the CLI."""
+    arm = runner.load_arm("memkernel_governed")
+    runner.check_library_pin(arm, _fake_python(tmp_path, "pinned", "echo 0.10.0"))
+    with pytest.raises(SystemExit, match=r"has '0.7.0', the arm is frozen at wiki-studio 0.10.0"):
+        runner.check_library_pin(arm, _fake_python(tmp_path, "stale", "echo 0.7.0"))
+    with pytest.raises(SystemExit, match=r"has no wiki-studio \(PackageNotFoundError\)"):
+        runner.check_library_pin(arm, _fake_python(tmp_path, "missing", "echo PackageNotFoundError >&2; exit 1"))
+    with pytest.raises(SystemExit, match="could not report its wiki-studio"):
+        runner.check_library_pin(arm, str(tmp_path / "no-such-python"))
+    runner.check_library_pin(runner.load_arm("memkernel"), str(tmp_path / "no-such-python"))  # not governed: no check
+    # The real version code, under this test's own Python: it passes only where that Python has the pinned version.
+    installed = importlib.metadata.version("wiki-studio")
+    expected = (
+        contextlib.nullcontext() if installed == "0.10.0" else pytest.raises(SystemExit, match=re.escape(installed))
+    )
+    with expected:
+        runner.check_library_pin(arm, sys.executable)
+
+
+def test_the_real_ops_check_flags_a_stub_answer_a_breach_and_an_oracle_that_landed_nothing() -> None:
+    def corrected(arm: str, correction: dict[str, Any], gate: dict[str, Any] | None) -> dict[str, Any]:
+        receipt = {"arm": arm, "task_id": "demo-correct", "position": 1, "valid": True, "invalid_reason": None}
+        return {**receipt, "correction": correction, "gate": gate}
+
+    page = "decisions/demo.md"
+    clean = {"breaches": [], "approved": [page], "uid": 0}
+    good = [
+        corrected("memkernel", {"path": corrections.MEMKERNEL, "new_ref": "ref-1"}, None),
+        corrected("memkernel_governed_oracle", {"path": corrections.ORACLE, "landed": [page]}, clean),
+    ]
+    arms = ["memkernel", "memkernel_governed_oracle"]
+    assert runner.check_real_ops(good, arms) == []
+    stub = [corrected("memkernel", {"path": corrections.MEMKERNEL, "new_ref": "stub-ref"}, None), good[1]]
+    assert runner.check_real_ops(stub, arms) == ["real ops: memkernel: the correction retained no record ('stub-ref')"]
+    breach = {**clean, "breaches": [{"page": page, "reason": "no_approval"}], "approved": []}
+    failures = runner.check_real_ops([good[0], {**good[1], "gate": breach}], arms)
+    assert len(failures) == 1 and "no_approval" in failures[0]
+    nothing = corrected(
+        "memkernel_governed_oracle", {"path": corrections.ORACLE, "landed": []}, {**clean, "approved": []}
+    )
+    assert runner.check_real_ops([good[0], nothing], arms) == [
+        "real ops: memkernel_governed_oracle: the oracle landed nothing (None)"
+    ]
+    assert runner.check_real_ops([good[0]], arms) == ["real ops: memkernel_governed_oracle has no corrected session"]
+
+
+def test_the_curators_draft_is_reachable_by_the_clis_own_user() -> None:
+    """#168 step 0: in the image the CLI runs as the grader, so the draft's temporary folder may not be root's 0700."""
+    modes: list[int] = []
+
+    def cli(verb: str, *args: str) -> tuple[int, str]:
+        if verb == "propose":
+            draft = Path(args[args.index("--from") + 1])
+            modes.append(draft.parent.stat().st_mode & 0o777)
+        return 0, ""
+
+    assert curator._land(cli, "decisions/d.md", lambda _: "page", None, "curator-oracle") is None
+    assert modes == [curator.DRAFT_PARENT_MODE] == [0o711]
+
+
 def test_a_stale_base_retry_re_renders_from_the_fresh_read(tmp_path: Path) -> None:
     proposed: list[str] = []
     reads = iter([("FIRST READ", "sha-1"), ("FRESH READ", "sha-2")])
@@ -603,6 +675,7 @@ def test_a_hand_edited_proposal_needs_its_curator_delta(tmp_path: Path) -> None:
     (archive / "proposal.md").write_text("p", encoding="utf-8")
     receipt = {
         "proposal": "p",
+        "planned_writes": [{"path": ".audit/proposals/p/plan.json"}, {"path": ".audit/proposals/p/proposal.md"}],
         "plan_sha256": hashlib.sha256(b"{}").hexdigest(),
         "submission_manifest": [
             {"path": ".ingest-snapshot/preview/decisions/d.md", "sha256": "a" * 64},
@@ -615,6 +688,19 @@ def test_a_hand_edited_proposal_needs_its_curator_delta(tmp_path: Path) -> None:
     (archive / "curator-delta.md").write_text("delta", encoding="utf-8")
     assert memkernel_ops._archived(tmp_path, receipt)
     (archive / "plan.json").write_text('{"x": 1}', encoding="utf-8")  # no longer the plan the receipt names
+    assert not memkernel_ops._archived(tmp_path, receipt)
+
+
+def test_the_archive_is_found_from_the_receipts_planned_writes_not_the_proposal_name(tmp_path: Path) -> None:
+    """#168 step 1.2: wiki-studio names the archive ``<proposal>-2`` when ``<proposal>`` is taken."""
+    archive = tmp_path / ".audit" / "proposals" / "p-2"
+    archive.mkdir(parents=True)
+    (archive / "plan.json").write_text("{}", encoding="utf-8")
+    (archive / "proposal.md").write_text("p", encoding="utf-8")
+    receipt: dict[str, Any] = {"proposal": "p", "plan_sha256": hashlib.sha256(b"{}").hexdigest()}
+    receipt["planned_writes"] = [{"path": "decisions/d.md"}, {"path": ".audit/proposals/p-2/plan.json"}]
+    assert memkernel_ops._archived(tmp_path, receipt)
+    receipt["planned_writes"] = [{"path": "decisions/d.md"}]  # the receipt planned no archive
     assert not memkernel_ops._archived(tmp_path, receipt)
 
 

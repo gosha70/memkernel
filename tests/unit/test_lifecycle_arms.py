@@ -166,6 +166,25 @@ def test_the_image_installs_the_arms_own_wiki_studio_pin() -> None:
     assert "wiki-studio.txt" not in dockerfile
 
 
+GOVERNED_WHEEL_SHA256 = "0de8bcc9c83a0fb9e2fdbe316223e48829ea18c7d8845966a85c62c9676140a5"  # PyPI's, checked by hand
+
+
+def test_the_image_installs_the_governed_arms_wiki_studio_by_its_wheels_sha256() -> None:
+    """memkernel-0-16 C2, #168 step 0: one wheel hash, the governed arms' pin, installed as the library and the CLI."""
+    requirements = (SUITE_DIR / "arms" / "governed-requirements.txt").read_text(encoding="utf-8")
+    dockerfile = (SUITE_DIR / "calibration" / "Dockerfile").read_text(encoding="utf-8")
+    pinned = re.findall(r"^wiki-studio==(\S+)", requirements, re.M)
+    arg = re.findall(r"^ARG GOVERNED_WIKI_STUDIO_VERSION=(\S+)$", dockerfile, re.M)
+    pins = {runner.load_arm(name).cli_pin for name in ("memkernel_governed", "memkernel_governed_oracle")}
+    assert pins == {("wiki-studio", pinned[0])} and pinned == arg
+    assert re.findall(r"--hash=sha256:([0-9a-f]{64})", requirements) == [GOVERNED_WHEEL_SHA256]  # the wheel only
+    requirements_arg = "-r /opt/memkernel/eval/lifecycle-suite/arms/governed-requirements.txt"
+    install = f"--only-binary=:all: --require-hashes \\\n      {requirements_arg}"
+    assert dockerfile.count(install) == 2  # the library in /opt/mk-venv and the curator CLI in its own venv
+    assert "/opt/ws-governed-venv/bin/wiki-studio --version" in dockerfile
+    assert "LC_GOVERNED_WIKI_STUDIO=/opt/ws-governed-venv/bin/wiki-studio" in dockerfile
+
+
 def test_wiki_studio_runs_on_lc_wiki_only_with_its_cli_pinned() -> None:
     arm = runner.load_arm("wiki_studio")
     assert arm.groups == ("lc-wiki",) and arm.cli_pin == ("wiki-studio", "0.4.1")

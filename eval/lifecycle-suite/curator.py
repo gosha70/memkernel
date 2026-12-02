@@ -16,6 +16,7 @@ through ``cli``; the runner supplies both.
 from __future__ import annotations
 
 import json
+import os
 import re
 import tempfile
 from collections.abc import Callable
@@ -32,6 +33,7 @@ FILLER = "Corrected by the curator from the team's correction brief; see the fir
 ORACLE_DIR = "decisions"
 ORACLE_TYPE = "decision"
 ORACLE_SECTIONS = ("Decision", "Context", "Alternatives considered", "Consequences")
+DRAFT_PARENT_MODE = 0o711  # the temporary folder's mode: traversable by the CLI's user, listable by no one else
 
 Ops = Callable[..., dict[str, Any]]  # ops("exists", ref) -> parsed JSON
 Cli = Callable[..., tuple[int, str]]  # cli("read", "--json", rel) -> (exit code, stdout)
@@ -124,6 +126,8 @@ def _land(
     for attempt in (1, 2):
         text = render(read[0] if read is not None else "")
         with tempfile.TemporaryDirectory() as tmp:
+            # The CLI runs as the grader in the image (#168 step 0): it may pass through to the draft, never list.
+            os.chmod(tmp, DRAFT_PARENT_MODE)
             draft = Path(tmp) / "draft"
             target = draft / rel
             target.parent.mkdir(parents=True)

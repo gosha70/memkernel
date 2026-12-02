@@ -277,6 +277,22 @@ def test_the_measured_run_is_the_one_the_preregistration_fixes(tmp_path: Path) -
     assert recorded.read_text(encoding="utf-8") == ANNOUNCEMENT + "\n"  # SC-5: where and when it was announced
 
 
+def test_the_governed_arms_curator_cli_reaches_the_runner_and_preflight(tmp_path: Path) -> None:
+    """#168 step 0: in the image the runner invokes the hash-pinned 0.10.0 CLI, never the 0.4.1 one on PATH."""
+    env = _measure_setup(tmp_path)
+    _, calls = _measure(env)
+    assert "--wiki-studio-cmd" not in next(call for call in calls if call.startswith("runner "))  # outside the image
+    cli = tmp_path / "ws-governed" / "wiki-studio"
+    cli.parent.mkdir()
+    cli.write_text("#!/bin/sh\necho 0.10.0\n", encoding="utf-8")
+    cli.chmod(0o755)
+    Path(env["STUB_LOG"]).unlink()
+    completed, calls = _measure({**env, "LC_GOVERNED_WIKI_STUDIO": str(cli), "CALIBRATION_RUN_ID": "measured-governed"})
+    assert completed.returncode == 0, completed.stderr
+    assert f"governed wiki-studio: 0.10.0 ({cli})" in completed.stdout
+    assert f"--wiki-studio-cmd {cli}" in next(call for call in calls if call.startswith("runner "))
+
+
 @pytest.mark.parametrize(
     ("preregistered", "entered", "message"),
     [

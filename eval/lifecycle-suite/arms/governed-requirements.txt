@@ -1,0 +1,8 @@
+# The governed arms' wiki-studio (memkernel_governed and memkernel_governed_oracle), pinned by its wheel's sha256
+# (specs/memkernel-0-16-lifecycle-corrections C2). The image installs it twice with --require-hashes and
+# --only-binary :all:, so no other build can stand in: as the library in memkernel's environment (/opt/mk-venv: export,
+# governed import and the gate check) and as the curator CLI in its own (/opt/ws-governed-venv). The version must equal
+# both arms' cli_pin and GOVERNED_WIKI_STUDIO_VERSION in calibration/Dockerfile (tests/unit/test_lifecycle_arms.py).
+# wiki-studio's core needs only the standard library, so --no-deps installs all of it.
+wiki-studio==0.10.0 \
+    --hash=sha256:0de8bcc9c83a0fb9e2fdbe316223e48829ea18c7d8845966a85c62c9676140a5

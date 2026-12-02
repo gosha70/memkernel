@@ -15,6 +15,7 @@ import sys
 from pathlib import Path
 
 CORRECTION_MARKER = "stub-correction-marker"
+STUB_REF = "stub-ref"  # the ref a correction answers with; the demo's real-ops pass must never see it
 
 
 def main(argv: list[str]) -> int:
@@ -23,7 +24,7 @@ def main(argv: list[str]) -> int:
         store = os.environ.get("MEMKERNEL_CHROMA_PERSIST_PATH")
         if store:
             Path(store, CORRECTION_MARKER).write_text(json.loads(argv[2])["headline"] + "\n", encoding="utf-8")
-        result: dict[str, object] = {"kind": json.loads(argv[2])["kind"], "matched": [], "new_ref": "stub-ref"}
+        result: dict[str, object] = {"kind": json.loads(argv[2])["kind"], "matched": [], "new_ref": STUB_REF}
     elif command == "exists":
         result = {"ref_id": argv[1], "live": True}
     elif command == "find":
