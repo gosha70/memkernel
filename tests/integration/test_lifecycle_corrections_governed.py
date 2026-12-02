@@ -289,3 +289,33 @@ def test_a_curator_cli_usage_error_fails_the_correction_while_a_gate_refusal_sta
     else:
         result = chain.deliver()
         assert result["landed"] == [] and [r["reason"] for r in result["refusals"]] == ["read failed"]
+
+
+def test_the_demos_real_ops_pass_corrects_and_checks_the_gate_with_the_real_helpers(tmp_path: Path) -> None:
+    """#168 step 0.4: demo-correct with the real memkernel_ops (here through the MockEmbedding shim) and the curator
+    CLI: the memkernel arm retains a real record, the oracle lands its page, and each gate check approves just that."""
+    cfg = runner.RunConfig(
+        run_root=tmp_path,
+        run_id="demo",
+        phase="demo",
+        model="stub",
+        code_sha="demo",
+        preregistration_sha256=None,
+        agent_cmd=(sys.executable, str(SUITE_DIR / "stub_agent.py")),
+        ledger_script=SUITE_DIR / "hook_ledger.py",
+        memkernel_cmd="stub-memkernel",
+        memkernel_python=sys.executable,
+        tasks_root=SUITE_DIR / "fixtures" / "demo-tasks",
+        oracles_root=SUITE_DIR / "fixtures" / "demo-oracles",
+        hook_command_override=(sys.executable, "-c", "import sys; sys.stdin.read()"),
+        hooks_dir=runner.REPO_ROOT / "templates" / "hooks",
+        wiki_studio_cmd=WIKI_STUDIO,
+    )
+    receipts = runner.real_ops_receipts(cfg, (sys.executable, str(SHIM)), list(runner.ARM_NAMES))
+    assert {r["arm"] for r in receipts} == set(runner.REAL_OPS_ARMS)
+    assert runner.check_real_ops(receipts, list(runner.REAL_OPS_ARMS)) == []
+    oracle = next(r for r in receipts if r["arm"] == "memkernel_governed_oracle" and r["position"] == 1)
+    assert oracle["gate"]["approved"] == oracle["correction"]["landed"] != []
+    line = runner.real_ops_evidence(receipts)
+    assert "memkernel retained " in line and "stub-ref" not in line
+    assert f"memkernel_governed_oracle landed {oracle['correction']['landed']}" in line

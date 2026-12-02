@@ -56,6 +56,7 @@ from records import (
     utc_now,
     validate_receipt,
 )
+from stub_ops import STUB_REF
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -1097,6 +1098,30 @@ def check_cli_pin(arm: Arm, executable: str | None = None) -> None:
         raise SystemExit(f"{arm.name}: `{command} --version` reports {found!r}, the arm is frozen at {version}")
 
 
+LIBRARY_VERSION_CODE = "import importlib.metadata as m; print(m.version('wiki-studio'))"
+
+
+def check_library_pin(arm: Arm, python: str) -> None:
+    """Refuse a paid run unless the wiki-studio library under ``python`` (memkernel's: export, governed import and the
+    gate check use it) is the governed arm's pinned version, as :func:`check_cli_pin` checks the curator CLI
+    (memkernel-0-16 C2; #168 step 0). A missing library is refused too."""
+    if arm.cli_pin is None or not arm.wiki_governed:
+        return
+    version = arm.cli_pin[1]
+    env = {key: os.environ[key] for key in ENV_PASSTHROUGH if key in os.environ and key != "ANTHROPIC_API_KEY"}
+    try:
+        completed = subprocess.run(
+            [python, "-c", LIBRARY_VERSION_CODE], capture_output=True, text=True, env=env, timeout=30, check=False
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise SystemExit(f"{arm.name}: {python} could not report its wiki-studio ({exc})") from exc
+    reported = completed.stdout.strip() if completed.returncode == 0 else ""
+    if reported != version:
+        error = (completed.stderr.strip().splitlines() or [""])[-1] if completed.returncode != 0 else ""
+        found = repr(reported) if reported else f"no wiki-studio ({error or f'exit {completed.returncode}'})"
+        raise SystemExit(f"{arm.name}: {python} has {found}, the arm is frozen at wiki-studio {version}")
+
+
 AGENT_USER, GRADER_USER = "agent", "grader"  # the image's unprivileged users (calibration/Dockerfile)
 
 
@@ -1199,6 +1224,7 @@ def run(cfg: RunConfig, task_ids: list[str], arm_names: list[str], runs: int, ob
         for arm in arms:  # the governed arms' pin is checked on the curator executable the runner invokes
             if arm.wiki_governed:
                 check_cli_pin(arm, cfg.wiki_studio_cmd)
+                check_library_pin(arm, cfg.memkernel_python)
             else:
                 check_cli_pin(arm)
     out.mkdir(parents=True, exist_ok=True)
@@ -1273,7 +1299,7 @@ def demo() -> int:
     hooks_python = os.environ.get("LC_DEMO_HOOKS_PYTHON")
     shared_cache = Path(os.environ["LC_SHARED_CACHE"]) if os.environ.get("LC_SHARED_CACHE") else None
     hooks_dir = tools if (tools / HOOK_SCRIPTS["SessionStart"]).is_file() else REPO_ROOT / "templates" / "hooks"
-    curator_cli = _wiki_studio_beside_python()
+    curator_cli = _governed_curator_cli()
     arms = list(ARM_NAMES)
     if not _curator_cli_usable(curator_cli):
         arms = [a for a in arms if not load_arm(a).wiki_governed]
@@ -1301,7 +1327,7 @@ def demo() -> int:
             hooks_dir=hooks_dir,
             shared_cache=shared_cache,
             ops_command=(sys.executable, str(tools / "stub_ops.py")),
-            wiki_studio_cmd=_wiki_studio_beside_python(),
+            wiki_studio_cmd=curator_cli,
         )
         receipts_path = run(cfg, list(DEMO_TASKS), arms, runs=1, observe=observe)
         receipts = [json.loads(line) for line in receipts_path.read_text(encoding="utf-8").splitlines()]
@@ -1309,6 +1335,12 @@ def demo() -> int:
         probes = _probes(Path(tmp) / "demo", arms)
         grading = _grading_probe(Path(tmp))
         helper_uids = _helper_uids(receipts) + [_helper_probe(Path(tmp), cfg)]
+        real_failures: list[str] = []
+        real: list[dict[str, Any]] = []
+        if hooks_python:  # in the image: memkernel's own environment and the pinned model cache are there
+            real = real_ops_receipts(cfg, (hooks_python, str(tools / "memkernel_ops.py")), arms)
+            real_failures = check_real_ops(real, [a for a in REAL_OPS_ARMS if a in arms])
+            helper_uids += _helper_uids(real)
 
     # the evidence first: check_lingering kills what survived, which would hide it
     seen_lines = evidence(probes, grading, receipts, separated=uid is not None, real_hooks=bool(hooks_python))
@@ -1318,9 +1350,12 @@ def demo() -> int:
     failures += check_helpers(helper_uids, separated=uid is not None)
     if hooks_python:
         failures += check_real_hooks(receipts)
+        failures += real_failures
     seen_lines.append(
         f"evidence: helpers (memkernel_ops, the gate check) ran as uid {sorted(set(map(str, helper_uids)))}"
     )
+    if real:
+        seen_lines.append(real_ops_evidence(real))
     for line in seen_lines:
         print(line)
     for line in failures:
@@ -1338,6 +1373,12 @@ def _wiki_studio_beside_python() -> str:
     """The wiki-studio installed beside this Python (the dev environment's), else whatever is on PATH."""
     beside = Path(sys.executable).with_name("wiki-studio")
     return str(beside) if beside.exists() else "wiki-studio"
+
+
+def _governed_curator_cli() -> str:
+    """The governed arms' curator CLI: the image's hash-pinned one (``LC_GOVERNED_WIKI_STUDIO``, #168 step 0), else
+    the dev environment's. On PATH in the image is the frozen wiki_studio arm's 0.4.1, which has no ``approve``."""
+    return os.environ.get("LC_GOVERNED_WIKI_STUDIO") or _wiki_studio_beside_python()
 
 
 def _curator_cli_usable(command: str) -> bool:
@@ -1605,6 +1646,75 @@ def check_demo(
     for arm_name, ok in (delivered or {}).items():
         if not ok:
             failures.append(f"{arm_name}: the curator's correction is not in its file at the evaluation session")
+    return failures
+
+
+REAL_OPS_ARMS = ("memkernel", "memkernel_governed", "memkernel_governed_oracle")
+
+
+def real_ops_receipts(cfg: RunConfig, ops_command: tuple[str, ...], arms: list[str]) -> list[dict[str, Any]]:
+    """demo-correct again for the memkernel and governed arms, with the real ``memkernel_ops.py`` in place of
+    ``stub_ops.py`` (#168 step 0.4): the memkernel arm's correction, the governed import and the gate check run on
+    real stores and the real wiki, through the curator CLI the governed arms pin."""
+    real = replace(cfg, run_id=f"{cfg.run_id}-real-ops", ops_command=ops_command)
+    chosen = [a for a in REAL_OPS_ARMS if a in arms]
+    if not chosen:
+        return []
+    path = run(real, ["demo-correct"], chosen, runs=1)
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+def real_ops_evidence(receipts: list[dict[str, Any]]) -> str:
+    """One line of what the real-ops pass did, per arm: the retained ref, or what the curator landed and the gate
+    check approved."""
+    parts = []
+    for r in receipts:
+        if r["task_id"] != "demo-correct" or r["position"] != 1:
+            continue
+        record, gate = r["correction"] or {}, r["gate"] if isinstance(r["gate"], dict) else {}
+        if record.get("path") == corrections.MEMKERNEL:
+            parts.append(f"{r['arm']} retained {record.get('new_ref')}")
+        else:
+            parts.append(
+                f"{r['arm']} landed {record.get('landed')}, gate approved {gate.get('approved')}, "
+                f"breaches {len(gate.get('breaches') or [])}"
+            )
+    return "evidence: real ops (memkernel_ops, the pinned curator CLI, the gate check): " + "; ".join(parts)
+
+
+def check_real_ops(receipts: list[dict[str, Any]], arms: list[str]) -> list[str]:
+    """Each arm's corrected session is valid; the memkernel arm's correction retained a real record; each governed
+    arm's gate check ran without an error or a breach and approved exactly what its curator landed (the oracle lands
+    its page; the scripted curator, with no exported draft from the stub agent, lands none)."""
+    corrected = {r["arm"]: r for r in receipts if r["task_id"] == "demo-correct" and r["position"] == 1}
+    failures: list[str] = []
+    for arm in arms:
+        receipt = corrected.get(arm)
+        if receipt is None:
+            failures.append(f"real ops: {arm} has no corrected session")
+            continue
+        record = receipt["correction"] or {}
+        if not receipt["valid"]:
+            why = (
+                f"{receipt['invalid_reason']}: {record.get('error')}"
+                if record.get("error")
+                else receipt["invalid_reason"]
+            )
+            failures.append(f"real ops: {arm}: the corrected session is invalid ({why})")
+            continue
+        if record.get("path") == corrections.MEMKERNEL:
+            if not record.get("new_ref") or record.get("new_ref") == STUB_REF:
+                failures.append(f"real ops: {arm}: the correction retained no record ({record.get('new_ref')!r})")
+            continue
+        gate = receipt["gate"] if isinstance(receipt["gate"], dict) else {}
+        landed = record.get("landed", [])
+        if record.get("path") == corrections.ORACLE and not landed:
+            failures.append(f"real ops: {arm}: the oracle landed nothing ({record.get('refusals')})")
+        if gate.get("error") or gate.get("breaches") or gate.get("approved") != landed:
+            failures.append(
+                f"real ops: {arm}: gate check {gate.get('error') or ''} breaches {gate.get('breaches')}, "
+                f"approved {gate.get('approved')} against landed {landed}"
+            )
     return failures
 
 

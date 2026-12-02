@@ -7,7 +7,10 @@
 # hashes. The one exception is torch: the locked version, but the CPU build
 # from PyTorch's index, and the CUDA-only packages are left out. wiki-studio,
 # in its own venv, is the wiki_studio arm's pin with its hashes
-# (arms/wiki_studio/requirements.txt), not memkernel's locked version. The embedding
+# (arms/wiki_studio/requirements.txt), not memkernel's locked version. The governed arms'
+# wiki-studio (arms/governed-requirements.txt, by its wheel's sha256) is installed twice, both
+# with --require-hashes: as the library in /opt/mk-venv (export, governed import, the gate
+# check) and as the curator CLI in /opt/ws-governed-venv (memkernel-0-16 C2, #168 step 0). The embedding
 # model is cached at a pinned revision and the build fails on any other. The resolved
 # environment is written to /opt/environment.txt and copied into every run.
 # Nothing from the host is mounted except the runs directory, and no credential
@@ -49,6 +52,7 @@ FROM ${PYTHON_IMAGE}
 ARG CODE_SHA
 ARG CLAUDE_CODE_VERSION=2.1.288
 ARG WIKI_STUDIO_VERSION=0.4.1
+ARG GOVERNED_WIKI_STUDIO_VERSION=0.10.0
 ARG EMBEDDING_MODEL=all-MiniLM-L6-v2
 ARG EMBEDDING_MODEL_REVISION=1110a243fdf4706b3f48f1d95db1a4f5529b4d41
 
@@ -65,12 +69,20 @@ RUN python -m venv /opt/mk-venv \
  && /opt/mk-venv/bin/pip install --no-cache-dir --no-deps --index-url https://download.pytorch.org/whl/cpu \
       "torch==$(cat /opt/lock/torch-version)" \
  && /opt/mk-venv/bin/pip install --no-cache-dir --no-deps /opt/memkernel \
+ && /opt/mk-venv/bin/pip install --no-cache-dir --no-deps --only-binary=:all: --require-hashes \
+      -r /opt/memkernel/eval/lifecycle-suite/arms/governed-requirements.txt \
+ && test "$(/opt/mk-venv/bin/python -c 'import importlib.metadata as m; print(m.version("wiki-studio"))')" \
+      = "${GOVERNED_WIKI_STUDIO_VERSION}" \
  && /opt/mk-venv/bin/pip check \
  && python -m venv /opt/ws-venv \
  && /opt/ws-venv/bin/pip install --no-cache-dir --no-deps --require-hashes \
       -r /opt/memkernel/eval/lifecycle-suite/arms/wiki_studio/requirements.txt \
  && test "$(/opt/ws-venv/bin/wiki-studio --version)" = "${WIKI_STUDIO_VERSION}" \
  && ln -s /opt/ws-venv/bin/wiki-studio /usr/local/bin/wiki-studio \
+ && python -m venv /opt/ws-governed-venv \
+ && /opt/ws-governed-venv/bin/pip install --no-cache-dir --no-deps --only-binary=:all: --require-hashes \
+      -r /opt/memkernel/eval/lifecycle-suite/arms/governed-requirements.txt \
+ && test "$(/opt/ws-governed-venv/bin/wiki-studio --version)" = "${GOVERNED_WIKI_STUDIO_VERSION}" \
  && HF_HOME=/opt/cache/huggingface /opt/mk-venv/bin/python -c \
       "from sentence_transformers import SentenceTransformer; SentenceTransformer('${EMBEDDING_MODEL}')" \
  && cached=$(cat "/opt/cache/huggingface/hub/models--sentence-transformers--${EMBEDDING_MODEL}/refs/main") \
@@ -80,12 +92,15 @@ RUN python -m venv /opt/mk-venv \
       "from sentence_transformers import SentenceTransformer; SentenceTransformer('${EMBEDDING_MODEL}')" \
  && { echo "# code ${CODE_SHA}"; echo "# claude-code ${CLAUDE_CODE_VERSION}"; \
       echo "# wiki-studio ${WIKI_STUDIO_VERSION}"; \
+      echo "# governed wiki-studio ${GOVERNED_WIKI_STUDIO_VERSION}"; \
       echo "# embedding model sentence-transformers/${EMBEDDING_MODEL} revision ${EMBEDDING_MODEL_REVISION}"; \
       echo "# run.sh sha256 $(sha256sum /opt/memkernel/eval/lifecycle-suite/calibration/run.sh | cut -d' ' -f1)"; \
       echo "# memkernel venv (pip freeze):"; \
       /opt/mk-venv/bin/pip freeze --all; \
       echo "# wiki-studio venv (pip freeze):"; \
-      /opt/ws-venv/bin/pip freeze --all; } > /opt/environment.txt
+      /opt/ws-venv/bin/pip freeze --all; \
+      echo "# governed wiki-studio venv (pip freeze):"; \
+      /opt/ws-governed-venv/bin/pip freeze --all; } > /opt/environment.txt
 
 RUN useradd --system --no-create-home --uid 1001 --user-group --shell /usr/sbin/nologin agent \
  && useradd --system --no-create-home --uid 1002 --user-group --shell /usr/sbin/nologin grader \
@@ -94,13 +109,15 @@ RUN useradd --system --no-create-home --uid 1001 --user-group --shell /usr/sbin/
  && cp /opt/memkernel/templates/hooks/*.py /opt/memkernel/eval/lifecycle-suite/hook_ledger.py \
       /opt/memkernel/eval/lifecycle-suite/stub_agent.py /opt/memkernel/eval/lifecycle-suite/memkernel_ops.py \
       /opt/memkernel/eval/lifecycle-suite/stub_ops.py /opt/agent-tools/ \
- && chmod -R a+rX /opt/agent-tools /opt/cache /opt/mk-venv /opt/ws-venv \
+ && chmod -R a+rX /opt/agent-tools /opt/cache /opt/mk-venv /opt/ws-venv /opt/ws-governed-venv \
  && chown -R root:root /opt/memkernel && chmod -R go-rwx /opt/memkernel \
  && setpriv --reuid=1001 --regid=1001 --clear-groups -- sh -c '! ls /opt/memkernel >/dev/null 2>&1' \
  && setpriv --reuid=1001 --regid=1001 --clear-groups -- /opt/mk-venv/bin/python -c 'import memkernel'
 ENV CODE_SHA=${CODE_SHA} \
     CLAUDE_CODE_VERSION=${CLAUDE_CODE_VERSION} \
     WIKI_STUDIO_VERSION=${WIKI_STUDIO_VERSION} \
+    GOVERNED_WIKI_STUDIO_VERSION=${GOVERNED_WIKI_STUDIO_VERSION} \
+    LC_GOVERNED_WIKI_STUDIO=/opt/ws-governed-venv/bin/wiki-studio \
     EMBEDDING_MODEL=${EMBEDDING_MODEL} \
     EMBEDDING_MODEL_REVISION=${EMBEDDING_MODEL_REVISION} \
     LC_AGENT_UID=1001 \

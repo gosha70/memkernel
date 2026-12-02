@@ -36,6 +36,11 @@ its CUDA packages. It also holds pinned tools:
 - Claude Code 2.1.288
 - wiki-studio 0.4.1, the `wiki_studio` arm's pin with its hashes
   (`arms/wiki_studio/requirements.txt`), independent of memkernel's `poetry.lock`
+- wiki-studio 0.10.0, the governed arms' pin (`memkernel_governed`, `memkernel_governed_oracle`), installed from
+  `arms/governed-requirements.txt` by its wheel's sha256 with `--require-hashes`, twice: as the library in
+  memkernel's environment (export, governed import, the gate check) and as the curator CLI in
+  `/opt/ws-governed-venv`, which `run.sh` passes to the runner (`--wiki-studio-cmd`). A paid run refuses to start
+  unless both report 0.10.0 (specs/memkernel-0-16-lifecycle-corrections C2; #168 step 0)
 - memkernel and its embedding model, downloaded at build time
 
 **What the agent can read** (the #90 review). The container starts as root, the harness. Each session runs as
@@ -60,7 +65,10 @@ Inside the container, the agent sees only `/runs`. The API key arrives when the
 container starts and is never built into the image.
 
 Entry point modes (`run.sh`):
-- **`demo`:** the credential-free stub demonstration. No key, spends nothing.
+- **`demo`:** the credential-free stub demonstration. No key, spends nothing. In the image it then runs
+  `demo-correct` again for `memkernel` and the governed arms with the real `memkernel_ops.py`, the pinned curator CLI
+  and the real gate check, all as the `grader` user, and fails unless each correction and gate check works (#168 step
+  0).
 - **`preflight`:** spends nothing. It prints the code SHA, the tool versions and
   the sha256s of `run.sh` and of the resolved environment. It checks that the
   image's cache holds the pinned embedding model revision and prints it: the
@@ -77,7 +85,8 @@ Entry point modes (`run.sh`):
   - A scan hit always prints `SECRET SCAN FOUND HITS … do not commit`.
   - `environment.txt`, the image's `pip freeze` and tool versions, is copied
     into the run.
-  - The runner refuses to start unless `wiki-studio --version` reports 0.4.1.
+  - The runner refuses to start unless `wiki-studio --version` reports 0.4.1, and, for a governed arm, unless the
+    curator CLI and the library beside memkernel report 0.10.0.
 
 The run must print no `WARNING: image paths overridden` line, and the run
 directory must contain no `overrides.txt`. Those overrides exist for the

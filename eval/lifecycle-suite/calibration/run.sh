@@ -31,6 +31,9 @@ preflight() {
   echo "run.sh: sha256 $(sha256sum "$0" | cut -d' ' -f1)"
   echo "claude: $(claude --version)"
   echo "wiki-studio: $(wiki-studio --version)"
+  if [ -n "${LC_GOVERNED_WIKI_STUDIO:-}" ]; then
+    echo "governed wiki-studio: $("$LC_GOVERNED_WIKI_STUDIO" --version) ($LC_GOVERNED_WIKI_STUDIO)"
+  fi
   echo "environment: $environment sha256 $(sha256sum "$environment" | cut -d' ' -f1)"
   # The server runs offline (HF_HUB_OFFLINE), so the image's cache must hold the pinned revision; check it
   # before the key is used.
@@ -83,6 +86,11 @@ if [ -n "${LC_AGENT_UID:-}" ]; then
               --agent-uid "$LC_AGENT_UID" --agent-gid "${LC_AGENT_GID:-$LC_AGENT_UID}"
               --hooks-dir "$LC_AGENT_TOOLS" --ledger-script "$LC_AGENT_TOOLS/hook_ledger.py"
               --ops-script "$LC_AGENT_TOOLS/memkernel_ops.py")
+fi
+# The governed arms' curator CLI (memkernel-0-16 C2, #168 step 0): the image's hash-pinned 0.10.0, never the frozen
+# wiki_studio arm's 0.4.1 on PATH. The runner version-checks this exact file, and the library beside memkernel.
+if [ -n "${LC_GOVERNED_WIKI_STUDIO:-}" ]; then
+  agent_args+=(--wiki-studio-cmd "$LC_GOVERNED_WIKI_STUDIO")
 fi
 
 finish() {  # $1 = the runner's exit status; scans the run (partial output after a failure too) and exits
