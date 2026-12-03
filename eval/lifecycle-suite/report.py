@@ -69,7 +69,11 @@ PREREGISTERED = (
     "min_valid_pairs_lc_compact",
     "min_valid_pairs_wiki_studio",
 )
+# What an lc-correct analysis takes from its own preregistration's block (memkernel-0-16 FR-006, D2; #168 step 6): the
+# treatments, each against the negative control in one Holm family, and the arms reported beside them, outside it
+CORRECT_PREREGISTERED = ("model", "arms", "primary_treatments", "descriptive_arms", "alpha")
 LABEL_GAIN, LABEL_LOSS, LABEL_EQUIVALENT, LABEL_NONE = "gain", "loss", "equivalent", "no detectable difference"
+OUTSIDE_FAMILY = "descriptive (outside the family)"
 DISAGREE = "the test's direction and the mean's sign disagree"  # FR-016, amended 2026-10-24 (second amendment)
 
 
@@ -495,6 +499,75 @@ def _primary_endpoint(trials: list[Trial], params: dict[str, Any]) -> tuple[list
     return lines, inferential
 
 
+def chain_verdicts(trials: list[Trial], arm: str) -> dict[str, Any]:
+    """lc-correct's chain verdicts for ``arm`` against the negative control (the preregistration draft): over a chain's
+    valid pairs (same chain and run, both trials scored), the arm wins the chain when it passes (answers the corrected
+    rule) more often than the negative control, loses it when less often, and ties otherwise. The sign of the chain's
+    rate difference over those pairs is that verdict, so :func:`task_effects` gives it. A chain without a valid pair
+    has no verdict. The p-value is the exact two-sided sign test over the non-tied chains."""
+    effects, pairs = task_effects([t for t in trials if t.group == CORRECT_GROUP], NEGATIVE_CONTROL, treatment=arm)
+    ahead = sum(1 for e in effects.values() if e > 0)
+    behind = sum(1 for e in effects.values() if e < 0)
+    return {
+        "chains": len(effects),
+        "pairs": pairs,
+        "ahead": ahead,
+        "behind": behind,
+        "tied": len(effects) - ahead - behind,
+        "p": sign_test(ahead, behind),
+    }
+
+
+def correct_endpoint(trials: list[Trial], params: dict[str, Any]) -> list[str]:
+    """The lc-correct primary endpoint (memkernel-0-16 FR-006; #168 step 6): the chain is the unit; each preregistered
+    treatment against the negative control by its chain verdicts, an exact sign test each, Holm over the treatments at
+    the preregistered alpha. The descriptive arms (the oracle curator, D2) get the same counts and are never in the
+    family or its adjustment."""
+    treatments, descriptive = list(params["primary_treatments"]), list(params["descriptive_arms"])
+    alpha = float(params["alpha"])
+    rows = {arm: chain_verdicts(trials, arm) for arm in [*treatments, *descriptive]}
+    adjusted = holm({arm: rows[arm]["p"] for arm in treatments})
+    run = len({t.task_id for t in trials if t.group == CORRECT_GROUP})
+    beside = ", ".join(f"`{arm}`" for arm in descriptive) or "No arm"
+    lines = [
+        f"## Primary endpoint ({CORRECT_GROUP})",
+        "",
+        f"The chain is the unit. Over a chain's valid pairs (the same chain and run, both trials scored), an arm wins "
+        f"the chain when it answers the corrected rule more often than `{NEGATIVE_CONTROL}`, loses it when less often, "
+        f"and ties otherwise; a chain without a valid pair has no verdict. Exact two-sided sign test over the non-tied "
+        f"chains (ties are left out and counted), Holm over the {len(treatments)} preregistered treatments at alpha "
+        f"{alpha}. {beside} is reported beside them, outside the family and its adjustment.",
+        "",
+        f"| Arm vs {NEGATIVE_CONTROL} | Role | Chains with a verdict (of {run}) | Valid pairs | Arm ahead "
+        f"| {NEGATIVE_CONTROL} ahead | Tied | Sign test p | Holm-adjusted p | Label |",
+        "|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    labels: dict[str, str] = {}
+    for arm, r in rows.items():
+        if arm not in adjusted:
+            labels[arm], role, holm_text = OUTSIDE_FAMILY, "descriptive", "-"
+        else:
+            role, holm_text = "treatment", f"{adjusted[arm]:.4f}"
+            if r["chains"] == 0:
+                labels[arm] = "no verdict (no valid pair)"
+            elif adjusted[arm] < alpha and r["ahead"] > r["behind"]:
+                labels[arm] = f"ahead of {NEGATIVE_CONTROL}"
+            elif adjusted[arm] < alpha and r["behind"] > r["ahead"]:
+                labels[arm] = f"behind {NEGATIVE_CONTROL}"
+            else:
+                labels[arm] = LABEL_NONE
+        lines.append(
+            f"| {arm} | {role} | {r['chains']} | {r['pairs']} | {r['ahead']} | {r['behind']} | {r['tied']} "
+            f"| {r['p']:.4f} | {holm_text} | {labels[arm]} |"
+        )
+    lines += [
+        "",
+        "**Result:** " + "; ".join(f"`{arm}` {labels[arm]}" for arm in treatments) + ".",
+        "",
+    ]
+    return lines
+
+
 def _api_error_lines(sessions: list[dict[str, Any]], tail: list[dict[str, Any]], trials: list[Trial]) -> list[str]:
     """API error events per arm (events, not calls) and any truncated tail, listed (FR-015a, FR-018)."""
     per_arm: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
@@ -539,40 +612,30 @@ def _api_error_lines(sessions: list[dict[str, Any]], tail: list[dict[str, Any]],
     return [*lines, ""]
 
 
-def render(receipts: list[dict[str, Any]], params: dict[str, Any]) -> str:
-    measured = [r for r in receipts if r["phase"] == "measured"]
-    calibration = [r for r in receipts if r["phase"] == "calibration"]
-    tail = truncated_sessions(measured)
-    trials = assemble(measured, tail)
-    arms = [a for a in params["arms"] if any(t.arm == a for t in trials)]
-    primary, secondary = params["primary_comparators"], params["secondary_comparators"]
-    min_inferential = int(params["min_pairs_inferential"])
-    min_compact = int(params["min_valid_pairs_lc_compact"])
+ZERO_FIVE_KEEPS = (
+    "**What each arm keeps between sessions.** `memkernel` keeps only its memory store: its workspace is "
+    "reset to the task fixture every session, unlike a real project where files persist too. `claude_md` "
+    "keeps only its files, `fs_grep` only earlier transcripts, and `bare`, `placebo` and `protocol` nothing. "
+    "The primary comparison is therefore the memory store alone against files alone, not memkernel against "
+    "a typical project setup. `wiki_studio` (wiki-studio's command-line tool, told never to run "
+    "its model-backed verbs; the diagnostics count any call that did) keeps nothing beyond the lc-wiki "
+    "shared wiki and runs on lc-wiki only; it is compared with the same file-based arms in its own table, "
+    "never with memkernel."
+)
+CORRECT_KEEPS = (
+    f"**How the correction reaches each arm.** Between a chain's sessions the rule changes, and the change travels "
+    f"only through the arm's own path (memkernel-0-16 FR-002): memkernel's store, the governed wiki through its "
+    f"curator, `CLAUDE.md`, the grep directory, or nothing for `{NEGATIVE_CONTROL}`. Every arm is compared with "
+    f"`{NEGATIVE_CONTROL}`, the negative control."
+)
 
-    out = [
-        f"# {params['title']}",
-        "",
-        "**Maintainer-run supplemental evaluation.** These numbers come from memkernel's own lifecycle runner "
-        "(`eval/lifecycle-suite/`), not from a third-party harness. Failures, nulls and invalid trials are reported.",
-        "",
-        "**What each arm keeps between sessions.** `memkernel` keeps only its memory store: its workspace is "
-        "reset to the task fixture every session, unlike a real project where files persist too. `claude_md` "
-        "keeps only its files, `fs_grep` only earlier transcripts, and `bare`, `placebo` and `protocol` nothing. "
-        "The primary comparison is therefore the memory store alone against files alone, not memkernel against "
-        "a typical project setup. `wiki_studio` (wiki-studio's command-line tool, told never to run "
-        "its model-backed verbs; the diagnostics count any call that did) keeps nothing beyond the lc-wiki "
-        "shared wiki and runs on lc-wiki only; it is compared with the same file-based arms in its own table, "
-        "never with memkernel.",
-        "",
-        f"- Code-freeze SHA: `{params['code_sha']}`",
-        f"- Preregistration commit: `{params['preregistration_commit']}`",
-        f"- Release tag: `{params['tag']}`",
-        f"- Model: `{params['model']}`",
-        f"- Measured sessions: {len(measured)}; trials: {len(trials)}",
-        "",
-    ]
+
+def _zero_five_sections(trials: list[Trial], params: dict[str, Any], arms: list[str]) -> tuple[list[str], bool]:
+    """The 0.5 run's endpoint and per-group tables (FR-016), and whether its endpoint is inferential."""
+    primary, secondary = params["primary_comparators"], params["secondary_comparators"]
+    min_compact = int(params["min_valid_pairs_lc_compact"])
     endpoint, inferential = _primary_endpoint(trials, params)
-    out += ["", *endpoint]
+    out = ["", *endpoint]
     for group in GROUPS:
         if not any(t.group == group for t in trials):
             out += [f"## {group}", "", "Not run in this release.", ""]
@@ -601,6 +664,41 @@ def render(receipts: list[dict[str, Any]], params: dict[str, Any]) -> str:
         out.append("")
     if any(t.group == CORRECT_GROUP for t in trials):
         out += [f"## {CORRECT_GROUP}", "", *_correct_table(trials, arms), "", *_correct_pairs(trials, arms), ""]
+    return out, inferential
+
+
+def render(receipts: list[dict[str, Any]], params: dict[str, Any]) -> str:
+    measured = [r for r in receipts if r["phase"] == "measured"]
+    calibration = [r for r in receipts if r["phase"] == "calibration"]
+    tail = truncated_sessions(measured)
+    trials = assemble(measured, tail)
+    arms = [a for a in params["arms"] if any(t.arm == a for t in trials)]
+    # an lc-correct measured run has its own preregistration and endpoint (memkernel-0-16; #168 step 6)
+    correct_run = bool(trials) and all(t.group == CORRECT_GROUP for t in trials)
+    keeps = CORRECT_KEEPS if correct_run else ZERO_FIVE_KEEPS
+
+    out = [
+        f"# {params['title']}",
+        "",
+        "**Maintainer-run supplemental evaluation.** These numbers come from memkernel's own lifecycle runner "
+        "(`eval/lifecycle-suite/`), not from a third-party harness. Failures, nulls and invalid trials are reported.",
+        "",
+        keeps,
+        "",
+        f"- Code-freeze SHA: `{params['code_sha']}`",
+        f"- Preregistration commit: `{params['preregistration_commit']}`",
+        f"- Release tag: `{params['tag']}`",
+        f"- Model: `{params['model']}`",
+        f"- Measured sessions: {len(measured)}; trials: {len(trials)}",
+        "",
+    ]
+    inferential = False
+    if correct_run:
+        out += ["", *correct_endpoint(trials, params)]
+        out += [f"## {CORRECT_GROUP}", "", *_correct_table(trials, arms), "", *_correct_pairs(trials, arms), ""]
+    else:
+        sections, inferential = _zero_five_sections(trials, params, arms)
+        out += sections
     if measured:
         measured_totals = {k: sum(r["tokens"][k] for r in measured) for k in TOKEN_CLASSES}
         out += [
@@ -616,19 +714,20 @@ def render(receipts: list[dict[str, Any]], params: dict[str, Any]) -> str:
             "",
         ]
         out += _api_error_lines(measured, tail, trials)
-    min_tasks = int(params["min_tasks_inferential"])
-    out += [
-        "## Label",
-        "",
-        (
-            f"Inferential: every primary comparison has at least {min_inferential} valid pairs covering at least "
-            f"{min_tasks} tasks."
-            if inferential
-            else f"Descriptive: at least one primary comparison has fewer than {min_inferential} valid pairs or "
-            f"covers fewer than {min_tasks} tasks."
-        ),
-        "",
-    ]
+    if not correct_run:  # the 0.5 endpoint's minimums; lc-correct's stop rule is applied before the run (D7)
+        min_inferential, min_tasks = int(params["min_pairs_inferential"]), int(params["min_tasks_inferential"])
+        out += [
+            "## Label",
+            "",
+            (
+                f"Inferential: every primary comparison has at least {min_inferential} valid pairs covering at least "
+                f"{min_tasks} tasks."
+                if inferential
+                else f"Descriptive: at least one primary comparison has fewer than {min_inferential} valid pairs or "
+                f"covers fewer than {min_tasks} tasks."
+            ),
+            "",
+        ]
     totals = {k: sum(r["tokens"][k] for r in calibration) for k in ("input", "cache_write", "cache_read", "output")}
     reasons: dict[str, int] = defaultdict(int)
     for r in calibration:
@@ -748,31 +847,79 @@ def preregistered_params(
     params: dict[str, Any], preregistration: bytes, measured: list[dict[str, Any]]
 ) -> dict[str, Any]:
     """--params with the analysis taken from the preregistration's block: the measured receipts must name this
-    file's sha256, the block must hold every PREREGISTERED key, and --params may not say otherwise."""
+    file's sha256, the block must hold every key its analysis takes (PREREGISTERED for the 0.5 groups,
+    CORRECT_PREREGISTERED for lc-correct), and --params may not say otherwise."""
     digest = sha256_bytes(preregistration)
     named = sorted({str(r["preregistration_sha256"]) for r in measured} - {digest})
     if named:
         raise ValueError(f"measured receipts name preregistration sha256 {', '.join(named)}, not this file's {digest}")
     block = load_parameters(preregistration.decode("utf-8"))
-    missing = [key for key in PREREGISTERED if key not in block]
+    # Each has its own preregistration and endpoint (memkernel-0-16 FR-006): the preregistered tasks say which
+    # analysis this is, and the measured receipts must all belong to it.
+    planned = {str(task).startswith(CORRECT_GROUP + "-") for task in block["tasks"]}
+    if planned == {True, False}:
+        raise ValueError(f"the preregistration mixes {CORRECT_GROUP} with other groups: each has its own")
+    correct = planned == {True}
+    found = {r["group"] == CORRECT_GROUP for r in measured}
+    if found == {True, False}:
+        raise ValueError(f"measured receipts mix {CORRECT_GROUP} with other groups: report each run on its own")
+    if found - {correct}:
+        wanted = (
+            f"an {CORRECT_GROUP} preregistration" if True in found else f"a preregistration without {CORRECT_GROUP}"
+        )
+        raise ValueError(f"these measured receipts need {wanted}")
+    keys = CORRECT_PREREGISTERED if correct else PREREGISTERED
+    missing = [key for key in keys if key not in block]
     if missing:
         raise ValueError(f"the preregistration's parameters lack: {', '.join(missing)}")
-    differ = [key for key in PREREGISTERED if key in params and params[key] != block[key]]
+    differ = [key for key in keys if key in params and params[key] != block[key]]
     if differ:
         raise ValueError(f"--params disagrees with the preregistration on: {', '.join(differ)}")
+    if correct:
+        _check_correct_analysis(block)
     _check_bindings(measured, block, str(params["code_sha"]))
-    if any(r["group"] == CORRECT_GROUP for r in measured):  # spec amendment A3: no headline from the 0.5 endpoint
-        raise ValueError(
-            f"measured {CORRECT_GROUP} receipts need the generalized primary endpoint (four treatments against bare, "
-            "one Holm family), which is not implemented yet"
-        )
     missing = missing_chains(measured, block)
     if missing:
         raise ValueError(
             f"measured receipts miss {len(missing)} preregistered chain(s), e.g. {', '.join(missing[:5])}: a report "
             "is never made from part of the run"
         )
-    return {**params, **{key: block[key] for key in PREREGISTERED}}
+    return {**params, **{key: block[key] for key in keys}}
+
+
+def _check_correct_analysis(block: dict[str, Any]) -> None:
+    """The lc-correct analysis inputs are complete and consistent (#168 step 6): the negative control and every
+    treatment and descriptive arm are preregistered arms; the treatments are distinct, at least one, and never the
+    negative control or a descriptive arm; the descriptive arms are distinct and never the negative control; alpha
+    lies between 0 and 1."""
+    arms, treatments, descriptive = block["arms"], block["primary_treatments"], block["descriptive_arms"]
+    problems = []
+    if NEGATIVE_CONTROL not in arms:
+        problems.append(f"the negative control {NEGATIVE_CONTROL} is not among the arms")
+    if not isinstance(treatments, list) or not treatments or len(set(treatments)) != len(treatments):
+        problems.append("primary_treatments must be a non-empty list of distinct arms")
+    elif NEGATIVE_CONTROL in treatments:
+        problems.append(f"primary_treatments may not include the negative control {NEGATIVE_CONTROL}")
+    if not isinstance(descriptive, list) or len(set(descriptive)) != len(descriptive):
+        problems.append("descriptive_arms must be a list of distinct arms")
+    elif NEGATIVE_CONTROL in descriptive:
+        problems.append(f"descriptive_arms may not include the negative control {NEGATIVE_CONTROL}")
+    elif isinstance(treatments, list) and set(descriptive) & set(treatments):
+        problems.append(
+            f"an arm is both a treatment and descriptive: {', '.join(sorted(set(descriptive) & set(treatments)))}"
+        )
+    named = [
+        *(treatments if isinstance(treatments, list) else []),
+        *(descriptive if isinstance(descriptive, list) else []),
+    ]
+    unknown = sorted({str(arm) for arm in named} - {str(arm) for arm in arms})
+    if unknown:
+        problems.append(f"not among the preregistered arms: {', '.join(unknown)}")
+    alpha = block["alpha"]
+    if not (isinstance(alpha, int | float) and not isinstance(alpha, bool) and 0 < alpha < 1):
+        problems.append("alpha must be a number between 0 and 1")
+    if problems:
+        raise ValueError(f"the {CORRECT_GROUP} analysis is incomplete: {'; '.join(problems)}")
 
 
 def missing_chains(measured: list[dict[str, Any]], block: dict[str, Any], arms_dir: Path | None = None) -> list[str]:
@@ -816,6 +963,25 @@ def _check_bindings(measured: list[dict[str, Any]], block: dict[str, Any], code_
     if problems:
         found = "; ".join(f"{kind} {', '.join(sorted(values))}" for kind, values in sorted(problems.items()))
         raise ValueError(f"measured receipts outside the preregistered experiment: {found}")
+    _check_one_trial_per_slot(measured)
+
+
+def _check_one_trial_per_slot(measured: list[dict[str, Any]]) -> None:
+    """One measured run, and one trial for each preregistered (task, arm, run) slot (the #178 review): a restarted
+    run's receipts passed beside the original's would otherwise add a second trial to a slot, and the analysis would
+    count 2R pairs for that chain, which can change its verdict, the sign tests and Holm."""
+    runs = sorted({str(r["run_id"]) for r in measured})
+    if len(runs) > 1:
+        raise ValueError(f"measured receipts come from {len(runs)} runs ({', '.join(runs)}): a report reads one")
+    trials: dict[tuple[str, str, int], set[tuple[str, str]]] = defaultdict(set)
+    for r in measured:
+        trials[(str(r["task_id"]), str(r["arm"]), int(r["run_index"]))].add((str(r["run_id"]), str(r["chain_id"])))
+    repeated = sorted(f"{task}.{arm}.r{run}" for (task, arm, run), found in trials.items() if len(found) > 1)
+    if repeated:
+        raise ValueError(
+            f"measured receipts hold more than one trial for {len(repeated)} preregistered chain(s), e.g. "
+            f"{', '.join(repeated[:5])}: each slot is analysed once"
+        )
 
 
 def main(argv: list[str]) -> int:

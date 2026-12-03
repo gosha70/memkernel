@@ -1629,13 +1629,146 @@ def test_the_report_refuses_an_arm_the_preregistration_omits(
     assert status == 1 and "arm fs_grep" in err
 
 
-def test_the_report_refuses_measured_lc_correct_receipts_until_its_endpoint_exists(
+CORRECT_ARMS = ["bare", "memkernel", "memkernel_governed", "fs_grep", "claude_md", "memkernel_governed_oracle"]
+CORRECT_ANALYSIS = {
+    "model": ANALYSIS["model"],
+    "arms": CORRECT_ARMS,
+    "primary_treatments": ["memkernel", "memkernel_governed", "fs_grep", "claude_md"],
+    "descriptive_arms": ["memkernel_governed_oracle"],
+    "alpha": 0.05,
+}
+CORRECT_TASKS = ["lc-correct-deploy-window", "lc-correct-token-lifetime"]
+
+
+def _correct_preregistration(tmp_path: Path, **changes: Any) -> Path:
+    path = tmp_path / "preregistration.md"
+    block = {
+        **CORRECT_ANALYSIS,
+        "tasks": CORRECT_TASKS,
+        "runs_per_arm_per_task": 1,
+        "prices_usd_per_mtok": {"input": 2, "cache_write": 2.5, "cache_read": 0.1, "output": 10},
+        "prices_as_of": "x",
+        "invalid_allowance": 0,
+        "calibration_receipts": "x",
+        "spend_limit_usd": 1,
+        **changes,
+    }
+    block = {key: value for key, value in block.items() if value is not None}
+    path.write_text(f"# Preregistration\n\n```json\n{json.dumps(block)}\n```\n", encoding="utf-8")
+    return path
+
+
+def _correct_run(digest: str) -> list[dict[str, Any]]:
+    """Every preregistered lc-correct chain: memkernel answers the corrected rule on both chains, the rest do not."""
+    return [
+        _trial(
+            arm,
+            task,
+            0,
+            group="lc-correct",
+            outcome="passed" if arm == "memkernel" else "failed",
+            checker_passed=arm == "memkernel",
+            answer_class="informed" if arm == "memkernel" else "obsolete",
+            preregistration_sha256=digest,
+        )
+        for task in CORRECT_TASKS
+        for arm in CORRECT_ARMS
+    ]
+
+
+def test_the_report_renders_a_measured_lc_correct_run_with_its_own_endpoint(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Spec amendment A3: the 0.5 endpoint fixes the treatment as memkernel, so it must not headline lc-correct."""
+    """#168 step 6: once its preregistration holds the analysis inputs, lc-correct gets its endpoint, not 0.5's."""
+    prereg = _correct_preregistration(tmp_path)
+    receipts = _correct_run(records.sha256_bytes(prereg.read_bytes()))
+    status, out, err = _cli(tmp_path, receipts, REPORT_ONLY, prereg, capsys)
+    assert status == 0, err
+    assert "## Primary endpoint (lc-correct)" in out and "## Primary endpoint (all tasks pooled)" not in out
+    assert "| memkernel | treatment | 2 | 2 | 2 | 0 | 0 | 0.5000 | 1.0000 | no detectable difference |" in out
+    assert "| memkernel_governed_oracle | descriptive | 2 | 2 | 0 | 0 | 2 | 1.0000 | - |" in out
+    assert "## lc-correct" in out and "## lc-retain" not in out and "## Label" not in out
+    assert "How the correction reaches each arm" in out and "What each arm keeps" not in out
+    assert out == _cli(tmp_path, list(reversed(receipts)), REPORT_ONLY, prereg, capsys)[1]  # deterministic
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"primary_treatments": None}, "lack: primary_treatments"),
+        ({"descriptive_arms": None, "alpha": None}, "lack: descriptive_arms, alpha"),
+        ({"primary_treatments": ["bare", "memkernel"]}, "may not include the negative control bare"),
+        ({"primary_treatments": ["memkernel", "memkernel"]}, "a non-empty list of distinct arms"),
+        ({"primary_treatments": []}, "a non-empty list of distinct arms"),
+        ({"descriptive_arms": ["memkernel"]}, "both a treatment and descriptive: memkernel"),
+        ({"primary_treatments": ["memkernel", "placebo"]}, "not among the preregistered arms: placebo"),
+        ({"alpha": 1.5}, "alpha must be a number between 0 and 1"),
+        ({"descriptive_arms": ["bare"]}, "descriptive_arms may not include the negative control bare"),
+        ({"descriptive_arms": ["memkernel_governed_oracle"] * 2}, "descriptive_arms must be a list of distinct arms"),
+        ({"arms": CORRECT_ARMS[1:]}, "the negative control bare is not among the arms"),
+    ],
+)
+def test_the_report_refuses_lc_correct_receipts_until_the_analysis_inputs_are_complete(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], changes: dict[str, Any], message: str
+) -> None:
+    prereg = _correct_preregistration(tmp_path, **changes)
+    receipts = _correct_run(records.sha256_bytes(prereg.read_bytes()))
+    status, out, err = _cli(tmp_path, receipts, REPORT_ONLY, prereg, capsys)
+    assert status == 1 and message in err and out == ""
+
+
+def test_a_restarted_run_beside_the_original_is_refused_not_counted_twice(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The #178 review: with the original and a restart both passed, task_effects would analyse 2R pairs per chain."""
+    prereg = _correct_preregistration(tmp_path)
+    original = _correct_run(records.sha256_bytes(prereg.read_bytes()))
+    restart = [{**r, "run_id": "r-restart"} for r in original]
+    status, out, err = _cli(tmp_path, [*original, *restart], REPORT_ONLY, prereg, capsys)
+    assert status == 1 and "measured receipts come from 2 runs (r, r-restart): a report reads one" in err
+    assert out == ""
+    # within one run, a second chain for the same slot is refused too
+    again = {**original[0], "chain_id": original[0]["chain_id"] + "-again"}
+    status, _, err = _cli(tmp_path, [*original, again], REPORT_ONLY, prereg, capsys)
+    assert status == 1 and "more than one trial for 1 preregistered chain(s), e.g. lc-correct-deploy-window" in err
+    assert _cli(tmp_path, original, REPORT_ONLY, prereg, capsys)[0] == 0  # the original alone is reported
+
+
+def test_a_restarted_05_run_beside_the_original_is_refused_too(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    prereg = _preregistration(tmp_path)
+    digest = records.sha256_bytes(prereg.read_bytes())
+    original = _completed([_trial("memkernel", "t1", 0, preregistration_sha256=digest)], digest)
+    restart = [{**r, "run_id": "r-restart"} for r in original]
+    status, _, err = _cli(tmp_path, [*original, *restart], REPORT_ONLY, prereg, capsys)
+    assert status == 1 and "come from 2 runs" in err
+
+
+def test_the_preregistration_decides_the_analysis_and_every_measured_receipt_must_belong_to_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    mixed = _correct_preregistration(tmp_path, tasks=[*CORRECT_TASKS, "lc-retain-rounding"])
+    receipts = _correct_run(records.sha256_bytes(mixed.read_bytes()))
+    status, _, err = _cli(tmp_path, receipts, REPORT_ONLY, mixed, capsys)
+    assert status == 1 and "the preregistration mixes lc-correct with other groups" in err
+    zero_five = _preregistration(tmp_path)  # lc-correct receipts under the 0.5 preregistration
+    receipts = _correct_run(records.sha256_bytes(zero_five.read_bytes()))
+    status, _, err = _cli(tmp_path, receipts, REPORT_ONLY, zero_five, capsys)
+    assert status == 1 and "these measured receipts need an lc-correct preregistration" in err
+    correct = _correct_preregistration(tmp_path)  # 0.5 receipts under an lc-correct preregistration
+    receipts = [_trial("memkernel", "t1", 0, preregistration_sha256=records.sha256_bytes(correct.read_bytes()))]
+    status, _, err = _cli(tmp_path, receipts, REPORT_ONLY, correct, capsys)
+    assert status == 1 and "these measured receipts need a preregistration without lc-correct" in err
+
+
+def test_the_report_refuses_a_measured_run_that_mixes_lc_correct_with_the_05_groups(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Spec amendment A3: each has its own preregistration and endpoint, so one report never pools them."""
     prereg = _preregistration(tmp_path)
     digest = records.sha256_bytes(prereg.read_bytes())
     receipts = _completed([_trial("memkernel", "t1", 0, preregistration_sha256=digest)], digest)
     receipts[0] = {**receipts[0], "group": "lc-correct"}
     status, out, err = _cli(tmp_path, receipts, REPORT_ONLY, prereg, capsys)
-    assert status == 1 and "need the generalized primary endpoint" in err and out == ""
+    assert status == 1 and "mix lc-correct with other groups" in err and out == ""
