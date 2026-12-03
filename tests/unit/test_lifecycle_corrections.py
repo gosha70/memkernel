@@ -331,6 +331,85 @@ def test_the_report_tables_lc_correct_by_answer_class_and_tokens_by_group() -> N
     assert "| lc-wiki | bare | 1 | 7 | 0 | 0 | 1 |" in tokens
 
 
+# ── the lc-correct primary endpoint (FR-006; #168 step 6) ─────
+
+R_RUNS = 3
+CHAINS = [f"lc-correct-c{n:02d}" for n in range(1, 13)]
+TREATMENTS = ["memkernel", "memkernel_governed", "fs_grep", "claude_md"]
+ORACLE = "memkernel_governed_oracle"
+
+
+def _chain_trial(arm: str, task_id: str, run: int, informed: bool, valid: bool = True) -> dict:  # type: ignore[type-arg]
+    receipt = _receipt(arm, task_id, "lc-correct", "informed" if informed else "obsolete", 1)
+    receipt.update(chain_id=f"{task_id}.{arm}.r{run}", run_index=run)
+    if not valid:
+        receipt.update(valid=False, invalid_reason="correction_failed", outcome=None, answer_class=None)
+    return receipt
+
+
+def _passes(arm: str, chain: int) -> int:
+    """How many of its R_RUNS trials each arm passes on chain 1..12 (bare passes 1, run 0, everywhere)."""
+    if arm == "bare" or arm == "claude_md":
+        return 1  # claude_md ties every chain
+    if arm == "memkernel":
+        return 1 if chain == 12 else 3  # 11 ahead, 1 tied
+    if arm == "memkernel_governed":
+        return {11: 0, 12: 1}.get(chain, 2)  # 10 ahead, 1 behind, 1 tied
+    if arm == "fs_grep":
+        return 0 if chain > 9 else 3  # 9 ahead, 3 behind
+    return 3 if chain <= 6 else 0  # the oracle: 6 ahead, 6 behind
+
+
+def _endpoint_receipts() -> list[dict]:  # type: ignore[type-arg]
+    receipts = []
+    for number, task_id in enumerate(CHAINS, start=1):
+        for arm in ["bare", *TREATMENTS, ORACLE]:
+            for run in range(R_RUNS):
+                invalid = arm == "memkernel" and number == 12 and run == 2  # removes that pair, not the chain
+                receipts.append(_chain_trial(arm, task_id, run, run < _passes(arm, number), valid=not invalid))
+    return receipts
+
+
+def test_the_chain_verdicts_and_their_sign_tests_are_the_hand_computed_ones() -> None:
+    trials = report.assemble(_endpoint_receipts())
+    memkernel = report.chain_verdicts(trials, "memkernel")
+    # chain 12 keeps runs 0 and 1: memkernel passes 1, bare passes 1, a tie; 12 * 3 - 1 = 35 valid pairs
+    assert memkernel == {"chains": 12, "pairs": 35, "ahead": 11, "behind": 0, "tied": 1, "p": 2 / 2**11}
+    governed = report.chain_verdicts(trials, "memkernel_governed")
+    assert (governed["ahead"], governed["behind"], governed["tied"]) == (10, 1, 1)
+    assert governed["p"] == 2 * (1 + 11) / 2**11  # n = 11, at most 1 on the losing side
+    fs_grep = report.chain_verdicts(trials, "fs_grep")
+    assert (fs_grep["ahead"], fs_grep["behind"], fs_grep["p"]) == (9, 3, 2 * (1 + 12 + 66 + 220) / 2**12)
+    assert report.chain_verdicts(trials, "claude_md")["p"] == 1.0  # every chain tied: nothing to test
+    assert report.holm({arm: report.chain_verdicts(trials, arm)["p"] for arm in TREATMENTS}) == {
+        "memkernel": 4 * 2 / 2**11,
+        "memkernel_governed": 3 * 24 / 2**11,
+        "fs_grep": 2 * 598 / 2**12,
+        "claude_md": 1.0,
+    }
+
+
+def test_the_lc_correct_endpoint_holms_the_four_treatments_and_leaves_the_oracle_outside() -> None:
+    params = {"primary_treatments": TREATMENTS, "descriptive_arms": [ORACLE], "alpha": 0.05}
+    text = "\n".join(report.correct_endpoint(report.assemble(_endpoint_receipts()), params))
+    assert "Holm over the 4 preregistered treatments at alpha 0.05" in text
+    assert "| memkernel | treatment | 12 | 35 | 11 | 0 | 1 | 0.0010 | 0.0039 | ahead of bare |" in text
+    assert "| memkernel_governed | treatment | 12 | 36 | 10 | 1 | 1 | 0.0117 | 0.0352 | ahead of bare |" in text
+    assert "| fs_grep | treatment | 12 | 36 | 9 | 3 | 0 | 0.1460 | 0.2920 | no detectable difference |" in text
+    assert "| claude_md | treatment | 12 | 36 | 0 | 0 | 12 | 1.0000 | 1.0000 | no detectable difference |" in text
+    # the oracle (p = 1) inside the family would make the adjustments 5x, 4x, ...: governed would be 0.0469
+    assert f"| {ORACLE} | descriptive | 12 | 36 | 6 | 6 | 0 | 1.0000 | - | descriptive (outside the family) |" in text
+    assert "**Result:** `memkernel` ahead of bare; `memkernel_governed` ahead of bare; `fs_grep` no detectable " in text
+    behind = {**params, "primary_treatments": ["fs_grep"], "alpha": 0.2}  # alone, fs_grep's 9 to 3 passes at 0.2
+    assert "| fs_grep | treatment | 12 | 36 | 9 | 3 | 0 | 0.1460 | 0.1460 | ahead of bare |" in "\n".join(
+        report.correct_endpoint(report.assemble(_endpoint_receipts()), behind)
+    )
+    nobody = report.assemble([r for r in _endpoint_receipts() if r["arm"] != "claude_md"])
+    assert "| claude_md | treatment | 0 | 0 | 0 | 0 | 0 | 1.0000 | 1.0000 | no verdict (no valid pair) |" in "\n".join(
+        report.correct_endpoint(nobody, params)
+    )
+
+
 # ── qualifying the chains from their calibration (FR-003) ─────
 
 qualify = load("qualify")
