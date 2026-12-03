@@ -1703,6 +1703,8 @@ def test_the_report_renders_a_measured_lc_correct_run_with_its_own_endpoint(
         ({"descriptive_arms": ["memkernel"]}, "both a treatment and descriptive: memkernel"),
         ({"primary_treatments": ["memkernel", "placebo"]}, "not among the preregistered arms: placebo"),
         ({"alpha": 1.5}, "alpha must be a number between 0 and 1"),
+        ({"descriptive_arms": ["bare"]}, "descriptive_arms may not include the negative control bare"),
+        ({"descriptive_arms": ["memkernel_governed_oracle"] * 2}, "descriptive_arms must be a list of distinct arms"),
         ({"arms": CORRECT_ARMS[1:]}, "the negative control bare is not among the arms"),
     ],
 )
@@ -1713,6 +1715,34 @@ def test_the_report_refuses_lc_correct_receipts_until_the_analysis_inputs_are_co
     receipts = _correct_run(records.sha256_bytes(prereg.read_bytes()))
     status, out, err = _cli(tmp_path, receipts, REPORT_ONLY, prereg, capsys)
     assert status == 1 and message in err and out == ""
+
+
+def test_a_restarted_run_beside_the_original_is_refused_not_counted_twice(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The #178 review: with the original and a restart both passed, task_effects would analyse 2R pairs per chain."""
+    prereg = _correct_preregistration(tmp_path)
+    original = _correct_run(records.sha256_bytes(prereg.read_bytes()))
+    restart = [{**r, "run_id": "r-restart"} for r in original]
+    status, out, err = _cli(tmp_path, [*original, *restart], REPORT_ONLY, prereg, capsys)
+    assert status == 1 and "measured receipts come from 2 runs (r, r-restart): a report reads one" in err
+    assert out == ""
+    # within one run, a second chain for the same slot is refused too
+    again = {**original[0], "chain_id": original[0]["chain_id"] + "-again"}
+    status, _, err = _cli(tmp_path, [*original, again], REPORT_ONLY, prereg, capsys)
+    assert status == 1 and "more than one trial for 1 preregistered chain(s), e.g. lc-correct-deploy-window" in err
+    assert _cli(tmp_path, original, REPORT_ONLY, prereg, capsys)[0] == 0  # the original alone is reported
+
+
+def test_a_restarted_05_run_beside_the_original_is_refused_too(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    prereg = _preregistration(tmp_path)
+    digest = records.sha256_bytes(prereg.read_bytes())
+    original = _completed([_trial("memkernel", "t1", 0, preregistration_sha256=digest)], digest)
+    restart = [{**r, "run_id": "r-restart"} for r in original]
+    status, _, err = _cli(tmp_path, [*original, *restart], REPORT_ONLY, prereg, capsys)
+    assert status == 1 and "come from 2 runs" in err
 
 
 def test_the_preregistration_decides_the_analysis_and_every_measured_receipt_must_belong_to_it(

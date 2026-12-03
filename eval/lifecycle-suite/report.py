@@ -890,7 +890,8 @@ def preregistered_params(
 def _check_correct_analysis(block: dict[str, Any]) -> None:
     """The lc-correct analysis inputs are complete and consistent (#168 step 6): the negative control and every
     treatment and descriptive arm are preregistered arms; the treatments are distinct, at least one, and never the
-    negative control or a descriptive arm; alpha lies between 0 and 1."""
+    negative control or a descriptive arm; the descriptive arms are distinct and never the negative control; alpha
+    lies between 0 and 1."""
     arms, treatments, descriptive = block["arms"], block["primary_treatments"], block["descriptive_arms"]
     problems = []
     if NEGATIVE_CONTROL not in arms:
@@ -899,8 +900,10 @@ def _check_correct_analysis(block: dict[str, Any]) -> None:
         problems.append("primary_treatments must be a non-empty list of distinct arms")
     elif NEGATIVE_CONTROL in treatments:
         problems.append(f"primary_treatments may not include the negative control {NEGATIVE_CONTROL}")
-    if not isinstance(descriptive, list):
-        problems.append("descriptive_arms must be a list")
+    if not isinstance(descriptive, list) or len(set(descriptive)) != len(descriptive):
+        problems.append("descriptive_arms must be a list of distinct arms")
+    elif NEGATIVE_CONTROL in descriptive:
+        problems.append(f"descriptive_arms may not include the negative control {NEGATIVE_CONTROL}")
     elif isinstance(treatments, list) and set(descriptive) & set(treatments):
         problems.append(
             f"an arm is both a treatment and descriptive: {', '.join(sorted(set(descriptive) & set(treatments)))}"
@@ -960,6 +963,25 @@ def _check_bindings(measured: list[dict[str, Any]], block: dict[str, Any], code_
     if problems:
         found = "; ".join(f"{kind} {', '.join(sorted(values))}" for kind, values in sorted(problems.items()))
         raise ValueError(f"measured receipts outside the preregistered experiment: {found}")
+    _check_one_trial_per_slot(measured)
+
+
+def _check_one_trial_per_slot(measured: list[dict[str, Any]]) -> None:
+    """One measured run, and one trial for each preregistered (task, arm, run) slot (the #178 review): a restarted
+    run's receipts passed beside the original's would otherwise add a second trial to a slot, and the analysis would
+    count 2R pairs for that chain, which can change its verdict, the sign tests and Holm."""
+    runs = sorted({str(r["run_id"]) for r in measured})
+    if len(runs) > 1:
+        raise ValueError(f"measured receipts come from {len(runs)} runs ({', '.join(runs)}): a report reads one")
+    trials: dict[tuple[str, str, int], set[tuple[str, str]]] = defaultdict(set)
+    for r in measured:
+        trials[(str(r["task_id"]), str(r["arm"]), int(r["run_index"]))].add((str(r["run_id"]), str(r["chain_id"])))
+    repeated = sorted(f"{task}.{arm}.r{run}" for (task, arm, run), found in trials.items() if len(found) > 1)
+    if repeated:
+        raise ValueError(
+            f"measured receipts hold more than one trial for {len(repeated)} preregistered chain(s), e.g. "
+            f"{', '.join(repeated[:5])}: each slot is analysed once"
+        )
 
 
 def main(argv: list[str]) -> int:
