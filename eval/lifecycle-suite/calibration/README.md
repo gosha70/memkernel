@@ -87,6 +87,25 @@ Entry point modes (`run.sh`):
     into the run.
   - The runner refuses to start unless `wiki-studio --version` reports 0.4.1, and, for a governed arm, unless the
     curator CLI and the library beside memkernel report 0.10.0.
+- **`claude-md-check`:** runs `preflight`, then two short real sessions of the `claude_md` arm, then
+  `scan_secrets.py` (#168 step 2). It asks whether a session started as the runner starts one (fresh `HOME` and
+  `CLAUDE_CONFIG_DIR`, `claude -p` with the arm's flags, the `agent` user) loads the workspace's `CLAUDE.md`.
+  The arm's correction is a `CLAUDE.md` entry, so calibration needs the answer first.
+  - **`absent`** runs first, with no `CLAUDE.md`. Its `ANSWER.md` must be exactly `NONE`.
+  - **`present`** runs after it. Its `CLAUDE.md` names a canary made for this invocation (`CANARY-` and 32 hex
+    digits), so no canary is ever committed. Its `ANSWER.md` must be exactly that canary, after whitespace is
+    normalised.
+  - **Fail closed:** a case passes only with a valid session, an exact answer, no tool but `Write` (a session that
+    read `CLAUDE.md` with a tool would prove nothing), and no session folder left behind. Each case's task copy and
+    expected answer sit in a temporary folder of the harness's, removed when the case ends; a removal that fails
+    stops the check.
+  - **Output:** `claude-md-check.json` in the run records the model, the code SHA, the agent command and each case's
+    outcome. The exit status is 0 only when both cases pass. Its receipts carry the phase `check`: the check is no
+    part of any preregistered analysis, and no report reads it.
+  - **Cost:** two short sessions on the workspace's key. Run it with `vm.sh claude-md-check`.
+  - **Stub runs:** `runner.py claude-md-check --agent-cmd "<python> stub_claude_md.py"` runs the same check with a
+    stand-in for `claude -p`. It checks the plumbing only. Whether Claude Code loads `CLAUDE.md` is established only
+    by the real two-session run.
 
 The run must print no `WARNING: image paths overridden` line, and the run
 directory must contain no `overrides.txt`. Those overrides exist for the

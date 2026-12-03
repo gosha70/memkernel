@@ -13,7 +13,7 @@
   "properties": {
     "schema_version": {"type": "integer", "enum": [3]},
     "run_id": {"type": "string"},
-    "phase": {"type": "string", "enum": ["calibration", "measured", "demo"]},
+    "phase": {"type": "string", "enum": ["calibration", "measured", "demo", "check"]},
     "chain_id": {"type": "string"},
     "position": {"type": "integer"},
     "chain_length": {"type": "integer"},

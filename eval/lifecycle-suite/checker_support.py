@@ -88,6 +88,10 @@ def kill_user_processes(uid: int, gid: int | None = None, rounds: int = 5) -> li
     return remaining
 
 
+# The CLAUDE.md check (#168 step 2): the file the agent answers in, and the expected word beside the task's oracle,
+# shared by the check's checker and runner.py claude-md-check
+CHECK_ANSWER_FILE = "ANSWER.md"
+CHECK_EXPECTED_FILE = "expected.txt"
 RESULT_PATH_ENV = "LC_ORACLE_RESULT"
 RESULT_NONCE_ENV = "LC_ORACLE_NONCE"
 STARTED = "started"
