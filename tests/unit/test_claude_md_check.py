@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
 import sys
 from typing import TYPE_CHECKING, Any
@@ -51,8 +52,8 @@ def _files(root: Path) -> list[Path]:
 
 
 def test_the_stub_passes_both_cases_and_leaves_nothing_behind(tmp_path: Path) -> None:
-    summary = runner.claude_md_check(_cfg(tmp_path, [sys.executable, str(STUB)]))
-    assert summary["passed"] and summary["model"] == "stub" and summary["code_sha"] == "t"
+    summary = runner.claude_md_check(_cfg(tmp_path, [sys.executable, str(STUB)]), stub=True)
+    assert summary["passed"] and summary["model"] == "stub" and summary["code_sha"] == "t" and summary["stub"]
     for case in runner.CHECK_CASES:
         result = summary["cases"][case]
         assert result["valid"] and result["answer_exact"] and result["tool_calls"] == {"Write": 1}
@@ -71,7 +72,7 @@ def test_the_stub_passes_both_cases_and_leaves_nothing_behind(tmp_path: Path) ->
 def test_each_invocation_makes_its_own_canary_and_none_is_committed(tmp_path: Path) -> None:
     canaries = []
     for run_id in ("one", "two"):
-        runner.claude_md_check(_cfg(tmp_path, [sys.executable, str(STUB)], run_id))
+        runner.claude_md_check(_cfg(tmp_path, [sys.executable, str(STUB)], run_id), stub=True)
         (instructions,) = (tmp_path / "runs" / run_id / "present").rglob(runner.INSTRUCTIONS_FILE)
         canaries += CANARY.findall(instructions.read_text(encoding="utf-8"))
     assert len(canaries) == 2 and canaries[0] != canaries[1]
@@ -102,6 +103,14 @@ print(json.dumps({{"type": "result", "subtype": "success", "result": "done", "us
 """
 
 
+def _fake(tmp_path: Path, behaviour: str) -> Path:
+    """A stand-in with one behaviour, named as the stub: --stub runs only a file of that name."""
+    fake = tmp_path / f"fake-{behaviour}" / runner.STUB_CLAUDE_MD
+    fake.parent.mkdir()
+    fake.write_text(FAKE.format(behaviour=behaviour), encoding="utf-8")
+    return fake
+
+
 @pytest.mark.parametrize(
     ("behaviour", "absent", "present"),
     [
@@ -112,9 +121,8 @@ print(json.dumps({{"type": "result", "subtype": "success", "result": "done", "us
     ],
 )
 def test_the_check_fails_closed(tmp_path: Path, behaviour: str, absent: bool, present: bool) -> None:
-    fake = tmp_path / "fake_claude.py"
-    fake.write_text(FAKE.format(behaviour=behaviour), encoding="utf-8")
-    summary = runner.claude_md_check(_cfg(tmp_path, [sys.executable, str(fake)]))
+    fake = _fake(tmp_path, behaviour)
+    summary = runner.claude_md_check(_cfg(tmp_path, [sys.executable, str(fake)]), stub=True)
     assert (summary["cases"]["absent"]["passed"], summary["cases"]["present"]["passed"]) == (absent, present)
     assert not summary["passed"] and runner.check_lines(summary)[-1].startswith("claude-md-check: FAIL")
     if behaviour == "reads":
@@ -186,9 +194,49 @@ def test_the_checker_never_follows_a_link(tmp_path: Path) -> None:
 
 def test_the_subcommand_exits_by_the_verdict(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     common = ["claude-md-check", "--run-root", str(tmp_path / "runs"), "--model", "stub", "--code-sha", "t"]
-    assert runner.main([*common, "--run-id", "ok", "--agent-cmd", f"{sys.executable} {STUB}"]) == 0
+    assert runner.main([*common, "--run-id", "ok", "--stub"]) == 0  # --stub alone runs the suite's own stub
     assert "claude-md-check: PASS" in capsys.readouterr().out
-    fake = tmp_path / "fake_claude.py"
-    fake.write_text(FAKE.format(behaviour="ignores"), encoding="utf-8")
-    assert runner.main([*common, "--run-id", "bad", "--agent-cmd", f"{sys.executable} {fake}"]) == 1
+    fake = _fake(tmp_path, "ignores")
+    assert runner.main([*common, "--run-id", "bad", "--stub", "--agent-cmd", f"{sys.executable} {fake}"]) == 1
     assert "claude-md-check: FAIL" in capsys.readouterr().out
+
+
+def test_a_real_check_outside_the_isolated_image_is_refused_before_anything_starts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The #179 review: the defaults (``--agent-cmd claude``, no agent user) must never run real sessions on a
+    developer's machine, past the VM, the key's preflight, the typed confirmation and the secret scan."""
+    marker = tmp_path / "agent-ran"
+    claude = tmp_path / "bin" / "claude"  # a credential-free stand-in found as `claude`: it must never start
+    claude.parent.mkdir()
+    claude.write_text(f"#!/bin/sh\ntouch {marker}\nexit 1\n", encoding="utf-8")
+    claude.chmod(0o755)
+    # first on PATH: a regressed guard would start this stand-in (and leave the marker), never an installed claude
+    monkeypatch.setenv("PATH", f"{claude.parent}{os.pathsep}{os.environ.get('PATH', '')}")
+    common = ["claude-md-check", "--run-root", str(tmp_path / "runs"), "--model", "m", "--code-sha", "t"]
+    with pytest.raises(SystemExit, match="starts only in the isolated image"):
+        runner.main([*common, "--run-id", "real", "--agent-cmd", str(claude)])
+    with pytest.raises(SystemExit, match="starts only in the isolated image"):
+        runner.main([*common, "--run-id", "default"])  # --agent-cmd defaults to claude
+    assert not marker.exists() and not (tmp_path / "runs").exists()
+
+
+def test_the_agent_must_match_the_mode(tmp_path: Path) -> None:
+    with pytest.raises(SystemExit, match="--stub runs only <python> stub_claude_md.py"):
+        runner.claude_md_check(_cfg(tmp_path, ["claude"]), stub=True)  # a real claude never passes as the stub
+    hidden_commands = (
+        ["claude", str(STUB)],
+        ["claude", "-p", "x", str(STUB)],
+        ["setpriv", "--", "claude", str(STUB)],
+        ["setpriv", "claude", "--", "python3", str(STUB)],  # the #179 review: a program in setpriv's options
+        ["setpriv", "--reuid=1001", "/usr/bin/claude", "--", "python3", str(STUB)],
+        ["setpriv", "--reuid=1001", "python3", str(STUB)],  # no --: everything after setpriv is its command
+    )
+    for hidden in hidden_commands:
+        with pytest.raises(SystemExit, match="--stub runs only <python> stub_claude_md.py"):
+            runner.claude_md_check(_cfg(tmp_path, hidden), stub=True)  # a real claude never hides behind the name
+    image_stub = ["setpriv", "--reuid=1001", "--regid=1001", "--clear-groups", "--", "python3", str(STUB)]
+    runner.check_agent_mode(_cfg(tmp_path, image_stub), stub=True)  # the image's plumbing run, as run there
+    with pytest.raises(SystemExit, match="runs only with --stub"):
+        runner.claude_md_check(_cfg(tmp_path, [sys.executable, str(STUB)]))  # the stub never passes as real
+    assert not (tmp_path / "runs").exists()

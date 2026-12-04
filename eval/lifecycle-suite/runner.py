@@ -1798,7 +1798,33 @@ def _check_result(receipts: list[dict[str, Any]], sessions_area: Path) -> dict[s
     }
 
 
-def claude_md_check(cfg: RunConfig) -> dict[str, Any]:
+SETPRIV_OPTIONS = re.compile(r"--reuid=\d+|--regid=\d+|--clear-groups")  # the only options run.sh gives setpriv
+
+
+def _runs_the_stub(command: tuple[str, ...]) -> bool:
+    """Whether ``command`` is exactly a Python interpreter running a file named as the stand-in, optionally behind
+    ``setpriv`` with only the options run.sh gives it (the image's agent user), then ``--``. Nothing else may sit in
+    the command, so no ``claude`` runs under a stub command by accident (the #179 review). It recognises the stand-in
+    by its interpreter and file name: a guard against mistakes, not against a deliberately disguised command."""
+    rest = list(command)
+    if rest and Path(rest[0]).name == "setpriv":
+        if "--" not in rest or not all(SETPRIV_OPTIONS.fullmatch(o) for o in rest[1 : rest.index("--")]):
+            return False
+        rest = rest[rest.index("--") + 1 :]
+    return len(rest) == 2 and Path(rest[0]).name.startswith("python") and Path(rest[1]).name == STUB_CLAUDE_MD
+
+
+def check_agent_mode(cfg: RunConfig, stub: bool) -> None:
+    """The check's agent must match its mode (the #179 review): ``--stub`` runs only the stand-in, and a real run never
+    does, so a real ``claude`` can never pass under the stub's label, nor the stub as a real result."""
+    names_stub = _runs_the_stub(cfg.agent_cmd)
+    if stub and not names_stub:
+        raise SystemExit(f"--stub runs only <python> {STUB_CLAUDE_MD}, not {' '.join(cfg.agent_cmd)!r}")
+    if not stub and names_stub:
+        raise SystemExit(f"{STUB_CLAUDE_MD} runs only with --stub: a stub result is never a real one")
+
+
+def claude_md_check(cfg: RunConfig, *, stub: bool = False) -> dict[str, Any]:
     """Does a session started as the runner starts one (fresh HOME and CLAUDE_CONFIG_DIR, ``-p``, the claude_md
     arm's flags, the agent user in the image) load the workspace's CLAUDE.md? (#168 step 2)
 
@@ -1809,19 +1835,29 @@ def claude_md_check(cfg: RunConfig) -> dict[str, Any]:
     that fails raises, and the check stops). A case passes only with exactly one recorded Write and no other tool
     call, so the canary came from the loaded instructions, never from reading the file, and the answer was observed
     being written.
+
+    A real run (``stub`` False) starts only in the isolated image, as a calibration or measured run does (the #179
+    review): ``require_isolated_image`` passes for each case before its run folder is created or its session starts,
+    so the check never runs a real agent on a developer's machine, past the VM, the key's preflight, the typed
+    confirmation and the secret scan. ``stub`` runs the stand-in anywhere, for CI; given the agent user, it is checked
+    the same way.
     """
+    check_agent_mode(cfg, stub)
     out = cfg.run_root / cfg.run_id
-    out.mkdir(parents=True)
-    if cfg.agent_uid is not None:
-        os.chmod(out, 0o711)
+    if out.exists():
+        raise SystemExit(f"the check's run directory already exists: {out}")
     cases: dict[str, dict[str, Any]] = {}
     for case in CHECK_CASES:
         canary = f"CANARY-{secrets.token_hex(16)}" if case == "present" else None
         with tempfile.TemporaryDirectory() as tmp:  # mode 0700: the task copy and the expected answer
             tasks_root, oracles_root, task_id = _check_case(Path(tmp), case, canary)
             case_cfg = replace(cfg, run_root=out, run_id=case, tasks_root=tasks_root, oracles_root=oracles_root)
-            if cfg.agent_uid is not None:
+            if not stub or cfg.agent_uid is not None:  # before anything of the case is created or started
                 require_isolated_image(case_cfg)
+            if case == CHECK_CASES[0]:  # created once, after the first isolation check: an existing one is refused
+                out.mkdir(parents=True)
+                if cfg.agent_uid is not None:
+                    os.chmod(out, 0o711)
             path = run(case_cfg, [task_id], [CHECK_ARM], runs=1)
         receipts = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
         cases[case] = _check_result(receipts, _sessions_area(case_cfg))
@@ -1830,6 +1866,7 @@ def claude_md_check(cfg: RunConfig) -> dict[str, Any]:
         "model": cfg.model,
         "code_sha": cfg.code_sha,
         "agent_cmd": list(cfg.agent_cmd),
+        "stub": stub,
         "cases": cases,
         "passed": all(c["passed"] for c in cases.values()),
     }
@@ -1849,7 +1886,7 @@ def check_lines(summary: dict[str, Any]) -> list[str]:
             f"session folders left: {len(c['sessions_left'])}"
         )
     verdict = "PASS: the session loaded the workspace's CLAUDE.md" if summary["passed"] else "FAIL"
-    if any(Path(part).name == STUB_CLAUDE_MD for part in summary["agent_cmd"]):
+    if summary["stub"]:
         verdict += " (stub agent: this checks the plumbing only, not Claude Code)"
     return [*lines, f"claude-md-check: {verdict} (model {summary['model']}, code {summary['code_sha']})"]
 
@@ -1866,7 +1903,10 @@ def main(argv: list[str]) -> int:
     p_check.add_argument("--run-id", required=True)
     p_check.add_argument("--model", required=True)
     p_check.add_argument("--code-sha", required=True)
-    p_check.add_argument("--agent-cmd", default="claude")
+    p_check.add_argument("--agent-cmd", help="default: claude, or the local stub with --stub")
+    p_check.add_argument(
+        "--stub", action="store_true", help=f"run {STUB_CLAUDE_MD} instead of Claude Code: plumbing only, for CI"
+    )
     p_check.add_argument("--agent-uid", type=int)
     p_check.add_argument("--agent-gid", type=int)
     p_check.add_argument("--ledger-script", type=Path, default=SUITE_DIR / "hook_ledger.py")
@@ -1898,6 +1938,9 @@ def main(argv: list[str]) -> int:
     if args.command == "demo":
         return demo()
     if args.command == "claude-md-check":
+        agent = args.agent_cmd or (
+            shlex.join([sys.executable, str(SUITE_DIR / STUB_CLAUDE_MD)]) if args.stub else "claude"
+        )
         summary = claude_md_check(
             RunConfig(
                 run_root=args.run_root.resolve(),
@@ -1906,7 +1949,7 @@ def main(argv: list[str]) -> int:
                 model=args.model,
                 code_sha=args.code_sha,
                 preregistration_sha256=None,
-                agent_cmd=tuple(shlex.split(args.agent_cmd)),
+                agent_cmd=tuple(shlex.split(agent)),
                 memkernel_cmd="",  # the claude_md arm has no MCP server and no hooks
                 memkernel_python=sys.executable,
                 tasks_root=CHECK_TASK_DIR.parent,  # replaced by each case's own copy
@@ -1915,7 +1958,8 @@ def main(argv: list[str]) -> int:
                 ledger_script=args.ledger_script,
                 agent_uid=args.agent_uid,
                 agent_gid=args.agent_gid,
-            )
+            ),
+            stub=args.stub,
         )
         for line in check_lines(summary):
             print(line)

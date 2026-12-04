@@ -104,9 +104,18 @@ Entry point modes (`run.sh`):
     outcome. The exit status is 0 only when both cases pass. Its receipts carry the phase `check`: the check is no
     part of any preregistered analysis, and no report reads it.
   - **Cost:** two short sessions on the workspace's key. Run it with `vm.sh claude-md-check`.
-  - **Stub runs:** `runner.py claude-md-check --agent-cmd "<python> stub_claude_md.py"` runs the same check with a
-    stand-in for `claude -p`. It checks the plumbing only. Whether Claude Code loads `CLAUDE.md` is established only
-    by the real two-session run.
+  - **Only in the image for real:** without `--stub`, the check refuses to start outside the isolated image, before it
+    creates anything, as a calibration or measured run does. It never runs a real agent on a developer's machine.
+  - **Stub runs:** `runner.py claude-md-check --stub` runs the same check anywhere with `stub_claude_md.py`, a
+    stand-in for `claude -p`.
+    - **Its command:** with `--stub`, the agent command must be exactly a Python interpreter running a file of that
+      name. It may sit behind `setpriv` with only `--reuid=<n>`, `--regid=<n>` and `--clear-groups`, then `--`.
+      Without `--stub`, the command may never be that file.
+    - **Its label:** a stub run's verdict says so, from the flag.
+    - **What the rule recognises:** the stand-in by interpreter and file name. That stops a stub command from running
+      `claude` by mistake, but not a deliberately disguised one.
+    - **What it shows:** a stub run checks the plumbing only. Whether Claude Code loads `CLAUDE.md` is established
+      only by the real two-session run.
 
 The run must print no `WARNING: image paths overridden` line, and the run
 directory must contain no `overrides.txt`. Those overrides exist for the
