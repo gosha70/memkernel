@@ -8,6 +8,8 @@
 #   calibrate  preflight, then the calibration run, then the secret scan
 #   measure    preflight, the cost check against the spend limit (estimate.py), then the measured run as the
 #              preregistration (mounted at /prereg) fixes it, then the secret scan
+#   claude-md-check  preflight, then two short real sessions of the claude_md arm (#168 step 2): does a session the
+#              runner starts load the workspace's CLAUDE.md? Then the secret scan
 set -euo pipefail
 
 # Image paths; the variables exist so tests can run this script outside the image (tests/unit/test_calibration_run.py).
@@ -19,7 +21,12 @@ calibration="$suite/calibration"
 overrides=$(env | grep -E '^CALIBRATION_(SUITE_DIR|RUNS_DIR|ENVIRONMENT|HF_HOME)=' || true)
 model=${CALIBRATION_MODEL:-claude-sonnet-5-5}
 mode=${1:-calibrate}
-run_id=${CALIBRATION_RUN_ID:-$( [ "$mode" = measure ] && echo measured || echo calibration )-$(date -u +%Y%m%dT%H%M%SZ)}
+case "$mode" in
+  measure) label=measured ;;
+  claude-md-check) label=claude-md-check ;;
+  *) label=calibration ;;
+esac
+run_id=${CALIBRATION_RUN_ID:-$label-$(date -u +%Y%m%dT%H%M%SZ)}
 preregistration=${MEASURED_PREREGISTRATION:-/prereg/preregistration.md}
 
 preflight() {
@@ -92,6 +99,13 @@ fi
 if [ -n "${LC_GOVERNED_WIKI_STUDIO:-}" ]; then
   agent_args+=(--wiki-studio-cmd "$LC_GOVERNED_WIKI_STUDIO")
 fi
+# The CLAUDE.md check runs the agent as the run modes do, and takes only the agent's arguments.
+check_args=()
+if [ -n "${LC_AGENT_UID:-}" ]; then
+  check_args=(--agent-cmd "setpriv --reuid=$LC_AGENT_UID --regid=${LC_AGENT_GID:-$LC_AGENT_UID} --clear-groups -- claude"
+              --agent-uid "$LC_AGENT_UID" --agent-gid "${LC_AGENT_GID:-$LC_AGENT_UID}"
+              --ledger-script "$LC_AGENT_TOOLS/hook_ledger.py")
+fi
 
 finish() {  # $1 = the runner's exit status; scans the run (partial output after a failure too) and exits
   local status=$1 copy scan code
@@ -117,7 +131,7 @@ finish() {  # $1 = the runner's exit status; scans the run (partial output after
     if [ -n "${RUNS_OWNER:-}" ]; then
       chown -R "$RUNS_OWNER" "$runs/$run_id" && chmod -R u+rwX "$runs/$run_id" || copy=$?
     fi
-    echo "$( [ "$mode" = measure ] && echo measured || echo calibration ) output: $runs/$run_id" \
+    echo "$label output: $runs/$run_id" \
       "(runner exit $status, secret scan exit $scan, environment copy exit $copy)"
     # the runner's failure is reported first, then the scan's, then the copy's
     for code in "$scan" "$copy"; do
@@ -181,8 +195,15 @@ case "$mode" in
       --shared-cache /opt/cache ${agent_args[@]+"${agent_args[@]}"} || status=$?
     finish "$status"
     ;;
+  claude-md-check)
+    preflight
+    status=0
+    python3 "$suite/runner.py" claude-md-check --run-root "$runs" --run-id "$run_id" --model "$model" \
+      --code-sha "$CODE_SHA" ${check_args[@]+"${check_args[@]}"} || status=$?
+    finish "$status"
+    ;;
   *)
-    echo "usage: run.sh [demo|preflight|calibrate|measure]" >&2
+    echo "usage: run.sh [demo|preflight|calibrate|measure|claude-md-check]" >&2
     exit 2
     ;;
 esac

@@ -108,7 +108,8 @@ RUN useradd --system --no-create-home --uid 1001 --user-group --shell /usr/sbin/
  && mkdir -p /opt/agent-tools /runs \
  && cp /opt/memkernel/templates/hooks/*.py /opt/memkernel/eval/lifecycle-suite/hook_ledger.py \
       /opt/memkernel/eval/lifecycle-suite/stub_agent.py /opt/memkernel/eval/lifecycle-suite/memkernel_ops.py \
-      /opt/memkernel/eval/lifecycle-suite/stub_ops.py /opt/agent-tools/ \
+      /opt/memkernel/eval/lifecycle-suite/stub_ops.py /opt/memkernel/eval/lifecycle-suite/stub_claude_md.py \
+      /opt/agent-tools/ \
  && chmod -R a+rX /opt/agent-tools /opt/cache /opt/mk-venv /opt/ws-venv /opt/ws-governed-venv \
  && chown -R root:root /opt/memkernel && chmod -R go-rwx /opt/memkernel \
  && setpriv --reuid=1001 --regid=1001 --clear-groups -- sh -c '! ls /opt/memkernel >/dev/null 2>&1' \

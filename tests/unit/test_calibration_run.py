@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -354,3 +355,38 @@ def test_without_runs_owner_the_run_is_left_as_written(tmp_path: Path) -> None:
     _executable(Path(env["PATH"].split(os.pathsep)[0]) / "chown", '#!/bin/sh\necho "chown $*" >> "$STUB_LOG"\n')
     _, calls = _calibrate(env)
     assert not any(call.startswith("chown") for call in calls)
+
+
+def test_the_claude_md_check_runs_preflight_then_the_check_and_the_scan(tmp_path: Path) -> None:
+    """#168 step 2: two short real sessions, behind the same preflight as a paid run, with the run scanned after."""
+    env = _setup(tmp_path)
+    (Path(env["CALIBRATION_SUITE_DIR"]) / "runner.py").write_text(  # logs its arguments as the check receives them
+        "import os, sys\n"
+        "open(os.environ['STUB_LOG'], 'a').write('runner ' + ' '.join(sys.argv[1:]) + '\\n')\n"
+        "root, run_id = sys.argv[sys.argv.index('--run-root') + 1], sys.argv[sys.argv.index('--run-id') + 1]\n"
+        "os.makedirs(os.path.join(root, run_id))\n"
+        "sys.exit(int(os.environ['STUB_RUNNER_EXIT']))\n",
+        encoding="utf-8",
+    )
+    del env["CALIBRATION_RUN_ID"]  # the run is named after the check
+    completed = subprocess.run(
+        ["bash", str(RUN_SH), "claude-md-check"], env=env, capture_output=True, text=True, timeout=60, check=False
+    )
+    assert completed.returncode == 0, completed.stderr
+    calls = Path(env["STUB_LOG"]).read_text(encoding="utf-8").splitlines()
+    runner = next(call for call in calls if call.startswith("runner "))
+    assert (
+        runner.startswith("runner claude-md-check --run-root ")
+        and "--model claude-sonnet-5-5 --code-sha test" in runner
+    )
+    assert re.search(r"--run-id claude-md-check-\d{8}T\d{6}Z", runner) and "--hooks-dir" not in runner
+    assert "workspace: wrkspc_test (matches CALIBRATION_WORKSPACE_ID)" in completed.stdout  # preflight ran first
+    assert _scanned(calls) and "claude-md-check output: " in completed.stdout
+    env.update(STUB_RUNNER_EXIT="1", CALIBRATION_RUN_ID="failed-check")  # a failed check fails the mode, scanned too
+    completed = subprocess.run(
+        ["bash", str(RUN_SH), "claude-md-check"], env=env, capture_output=True, text=True, timeout=60, check=False
+    )
+    lines = Path(env["STUB_LOG"]).read_text(encoding="utf-8").splitlines()
+    assert completed.returncode == 1 and any(
+        line.startswith("scan ") and line.endswith("failed-check") for line in lines
+    )

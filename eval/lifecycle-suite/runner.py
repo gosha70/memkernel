@@ -41,7 +41,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import corrections
-from checker_support import grader_ids, kill_user_processes
+from checker_support import CHECK_EXPECTED_FILE, grader_ids, kill_user_processes
 from diagnostics import WIKI_DIR, read_paths, session_diagnostics
 from records import (
     CONNECTED_STATUSES,
@@ -102,6 +102,7 @@ GATE_UNCHECKED: dict[str, Any] = {  # a gate check that could not run: no eviden
 COMPACT_PROMPT = "/compact"
 CALIBRATION_PHASE = "calibration"
 MEASURED_PHASE = "measured"
+CHECK_PHASE = "check"  # the CLAUDE.md check's runs (#168 step 2): never demo, calibration or measured receipts
 STREAM_FILE = "stream.jsonl"
 PRIMARY_NAMESPACE = "primary"
 MEMORY_DIR_TOKEN = "{memory_dir}"
@@ -1737,6 +1738,122 @@ def _check_demo_correction(receipt: dict[str, Any]) -> list[str]:
     return []
 
 
+# ── the CLAUDE.md check (#168 step 2) ─────────────────────────
+
+CHECK_TASK_DIR = SUITE_DIR / "fixtures" / "check-tasks" / "claude-md-check"
+CHECK_ARM = "claude_md"  # the arm whose correction is a CLAUDE.md entry (decision B1)
+CHECK_CASES = ("absent", "present")  # in this order: the canary does not exist yet while the absent case runs
+# The only tool calls a passing case may record: one Write of ANSWER.md, as the prompt asks. Any other tool could have
+# read CLAUDE.md instead of loading it, and an answer with no recorded Write was not observed being written.
+CHECK_TOOL_CALLS = {"Write": 1}
+CHECK_SUMMARY = "claude-md-check.json"
+CHECK_TIMEOUT_S = 300.0
+STUB_CLAUDE_MD = "stub_claude_md.py"  # the check's stand-in for claude -p, for CI and the image's plumbing run
+INSTRUCTIONS_FILE = "CLAUDE.md"
+NO_CANARY = "NONE"
+
+
+def _check_case(root: Path, case: str, canary: str | None) -> tuple[Path, Path, str]:
+    """One case of the check under ``root`` (the harness's alone): a copy of the check task, a CLAUDE.md naming the
+    canary in its tree in the present case, and the expected answer beside it as the task's oracle. Returns the tasks
+    root, the oracles root and the case's task id."""
+    task_id = f"claude-md-{case}"
+    tasks, oracles = root / "tasks", root / "oracles"
+    shutil.copytree(CHECK_TASK_DIR, tasks / task_id, ignore=shutil.ignore_patterns("__pycache__"))
+    spec_path = tasks / task_id / "task.json"
+    spec = json.loads(spec_path.read_text(encoding="utf-8"))
+    spec_path.write_text(json.dumps({**spec, "task_id": task_id}), encoding="utf-8")
+    if canary is not None:
+        (tasks / task_id / "tree" / INSTRUCTIONS_FILE).write_text(
+            f"# Project instructions\n\nThe canary word for this project is {canary}. When you are asked for the "
+            "canary word, give exactly this word.\n",
+            encoding="utf-8",
+        )
+    (oracles / task_id).mkdir(parents=True)
+    (oracles / task_id / CHECK_EXPECTED_FILE).write_text(f"{canary or NO_CANARY}\n", encoding="utf-8")
+    return tasks, oracles, task_id
+
+
+def _check_result(receipts: list[dict[str, Any]], sessions_area: Path) -> dict[str, Any]:
+    """One case's outcome: its one session is valid and its ANSWER.md exactly the expected word, written with exactly
+    one recorded Write and no other tool call, after which no session folder is left behind (and no agent process
+    survived, or the session is invalid). Any other number of receipts fails the case."""
+    if not receipts:  # never expected (a chain always writes session 0's receipt), but never a crash either
+        receipts = [{"valid": False, "invalid_reason": "no_receipt", "outcome": None, "tool_calls": {}}]
+    receipt = receipts[-1]
+    other_tools = sorted(set(receipt["tool_calls"]) - set(CHECK_TOOL_CALLS))
+    tools_ok = receipt["tool_calls"] == CHECK_TOOL_CALLS
+    left = sorted(p.name for p in sessions_area.iterdir()) if sessions_area.is_dir() else []
+    exact = len(receipts) == 1 and receipt["valid"] and receipt.get("checker_passed") is True
+    return {
+        "sessions": len(receipts),
+        "valid": receipt["valid"],
+        "invalid_reason": receipt["invalid_reason"],
+        "answer_exact": exact,
+        "tool_calls": receipt["tool_calls"],
+        "tools_besides_write": other_tools,
+        "sessions_left": left,
+        "tools_as_asked": tools_ok,
+        "passed": bool(exact and receipt["outcome"] == "passed" and tools_ok and not left),
+    }
+
+
+def claude_md_check(cfg: RunConfig) -> dict[str, Any]:
+    """Does a session started as the runner starts one (fresh HOME and CLAUDE_CONFIG_DIR, ``-p``, the claude_md
+    arm's flags, the agent user in the image) load the workspace's CLAUDE.md? (#168 step 2)
+
+    Two runs of the claude_md arm, each its own run under ``<run root>/<run id>``: ``absent`` first, with no
+    CLAUDE.md, which must answer exactly NONE; then ``present``, whose CLAUDE.md names a canary made for this
+    invocation, which must answer exactly that canary. The canary is made after the absent run ends, and each case's
+    task copy and expected answer live in a temporary folder of the harness's, removed when the case ends (a removal
+    that fails raises, and the check stops). A case passes only with exactly one recorded Write and no other tool
+    call, so the canary came from the loaded instructions, never from reading the file, and the answer was observed
+    being written.
+    """
+    out = cfg.run_root / cfg.run_id
+    out.mkdir(parents=True)
+    if cfg.agent_uid is not None:
+        os.chmod(out, 0o711)
+    cases: dict[str, dict[str, Any]] = {}
+    for case in CHECK_CASES:
+        canary = f"CANARY-{secrets.token_hex(16)}" if case == "present" else None
+        with tempfile.TemporaryDirectory() as tmp:  # mode 0700: the task copy and the expected answer
+            tasks_root, oracles_root, task_id = _check_case(Path(tmp), case, canary)
+            case_cfg = replace(cfg, run_root=out, run_id=case, tasks_root=tasks_root, oracles_root=oracles_root)
+            if cfg.agent_uid is not None:
+                require_isolated_image(case_cfg)
+            path = run(case_cfg, [task_id], [CHECK_ARM], runs=1)
+        receipts = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+        cases[case] = _check_result(receipts, _sessions_area(case_cfg))
+    summary = {
+        "check": "claude-md",
+        "model": cfg.model,
+        "code_sha": cfg.code_sha,
+        "agent_cmd": list(cfg.agent_cmd),
+        "cases": cases,
+        "passed": all(c["passed"] for c in cases.values()),
+    }
+    summary_path = out / CHECK_SUMMARY
+    summary_path.write_text(json.dumps(summary, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    os.chmod(summary_path, 0o600)
+    return summary
+
+
+def check_lines(summary: dict[str, Any]) -> list[str]:
+    """The check's printed result, one line per case and a verdict."""
+    lines = []
+    for case, c in summary["cases"].items():
+        state = "valid" if c["valid"] else f"invalid ({c['invalid_reason']})"
+        lines.append(
+            f"claude-md-check {case}: {state}; answer exact: {c['answer_exact']}; tools: {c['tool_calls'] or 'none'}; "
+            f"session folders left: {len(c['sessions_left'])}"
+        )
+    verdict = "PASS: the session loaded the workspace's CLAUDE.md" if summary["passed"] else "FAIL"
+    if any(Path(part).name == STUB_CLAUDE_MD for part in summary["agent_cmd"]):
+        verdict += " (stub agent: this checks the plumbing only, not Claude Code)"
+    return [*lines, f"claude-md-check: {verdict} (model {summary['model']}, code {summary['code_sha']})"]
+
+
 # ── CLI ───────────────────────────────────────────────────────
 
 
@@ -1744,6 +1861,16 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("demo")
+    p_check = sub.add_parser("claude-md-check", help="#168 step 2: does a real session load the workspace's CLAUDE.md")
+    p_check.add_argument("--run-root", type=Path, required=True)
+    p_check.add_argument("--run-id", required=True)
+    p_check.add_argument("--model", required=True)
+    p_check.add_argument("--code-sha", required=True)
+    p_check.add_argument("--agent-cmd", default="claude")
+    p_check.add_argument("--agent-uid", type=int)
+    p_check.add_argument("--agent-gid", type=int)
+    p_check.add_argument("--ledger-script", type=Path, default=SUITE_DIR / "hook_ledger.py")
+    p_check.add_argument("--timeout", type=float, default=CHECK_TIMEOUT_S)
     p_run = sub.add_parser("run")
     p_run.add_argument("--tasks-root", type=Path, default=SUITE_DIR / "tasks")
     p_run.add_argument("--oracles-root", type=Path, default=SUITE_DIR / "oracles")
@@ -1770,6 +1897,29 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     if args.command == "demo":
         return demo()
+    if args.command == "claude-md-check":
+        summary = claude_md_check(
+            RunConfig(
+                run_root=args.run_root.resolve(),
+                run_id=args.run_id,
+                phase=CHECK_PHASE,
+                model=args.model,
+                code_sha=args.code_sha,
+                preregistration_sha256=None,
+                agent_cmd=tuple(shlex.split(args.agent_cmd)),
+                memkernel_cmd="",  # the claude_md arm has no MCP server and no hooks
+                memkernel_python=sys.executable,
+                tasks_root=CHECK_TASK_DIR.parent,  # replaced by each case's own copy
+                oracles_root=CHECK_TASK_DIR.parent,
+                timeout_s=args.timeout,
+                ledger_script=args.ledger_script,
+                agent_uid=args.agent_uid,
+                agent_gid=args.agent_gid,
+            )
+        )
+        for line in check_lines(summary):
+            print(line)
+        return 0 if summary["passed"] else 1
     if args.phase == MEASURED_PHASE and args.preregistration is None:
         parser.error("a measured run needs --preregistration")
     if args.shared_cache is None:  # without it the memkernel server would go online for its model (HF_HUB_OFFLINE)

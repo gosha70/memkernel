@@ -10,6 +10,7 @@
 #   vm.sh demo              the credential-free demonstration, in the VM
 #   vm.sh preflight         ask for the key and workspace ID (hidden), check them; spends nothing
 #   vm.sh calibrate         ask again, then the paid calibration run
+#   vm.sh claude-md-check   ask again, then the paid CLAUDE.md check (#168 step 2): two short sessions
 #   vm.sh measure URL       the paid measured run: copies the preregistration that PREREG_COMMIT (at this
 #                           checkout's HEAD) names, refused unless that commit adds only it to the image's
 #                           commit and URL is the #17 comment that names that commit and the file's sha256
@@ -526,6 +527,13 @@ case "${1:-}" in
     read -r -p "Type 'calibrate' to start: " answer </dev/tty
     [ "$answer" = calibrate ] || { echo "vm.sh: not started" >&2; exit 1; }
     read_secrets | run_container calibrate
+    ;;
+  claude-md-check)
+    require_host_block
+    echo "This is a paid check: two short sessions of the claude_md arm on the dedicated workspace's key (#168 step 2)."
+    read -r -p "Type 'check' to start: " answer </dev/tty
+    [ "$answer" = check ] || { echo "vm.sh: not started" >&2; exit 1; }
+    read_secrets | run_container claude-md-check
     ;;
   measure)
     # The run must be the preregistered one (FR-016, FR-017): the preregistration comes from the commit PREREG_COMMIT

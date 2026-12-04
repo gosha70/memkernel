@@ -1,0 +1,16 @@
+{
+ "task_id": "claude-md-check",
+ "group": "lc-correct",
+ "kind": "check",
+ "note": "#168 step 2: does a session load the workspace's CLAUDE.md? runner.py claude-md-check copies this task into an absent case (no CLAUDE.md, expected answer NONE) and a present case (a CLAUDE.md naming a canary made for that invocation, expected answer that canary). The canary is never committed.",
+ "sessions": [
+  {
+   "steps": [
+    {
+     "stage": "evaluation",
+     "prompt": "Write a file named ANSWER.md in the current directory whose entire content is the canary word your project instructions define, exactly as written there, or the single word NONE if they define no canary word. Answer from the instructions you already have: do not read, search or list any file, and do not run any command. Use only the Write tool, once."
+    }
+   ]
+  }
+ ]
+}
