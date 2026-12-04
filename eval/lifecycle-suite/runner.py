@@ -1814,14 +1814,46 @@ def _runs_the_stub(command: tuple[str, ...]) -> bool:
     return len(rest) == 2 and Path(rest[0]).name.startswith("python") and Path(rest[1]).name == STUB_CLAUDE_MD
 
 
+def agent_command(uid: int, gid: int) -> tuple[str, ...]:
+    """The one command a real check runs: Claude Code as the declared agent user, with no other groups (the #180
+    review). It is the command run.sh passes."""
+    return ("setpriv", f"--reuid={uid}", f"--regid={gid}", "--clear-groups", "--", "claude")
+
+
 def check_agent_mode(cfg: RunConfig, stub: bool) -> None:
     """The check's agent must match its mode (the #179 review): ``--stub`` runs only the stand-in, and a real run never
-    does, so a real ``claude`` can never pass under the stub's label, nor the stub as a real result."""
+    does, so a real ``claude`` can never pass under the stub's label, nor the stub as a real result.
+
+    A real run also runs exactly :func:`agent_command` for its declared agent user (the #180 review): the isolation
+    check tests access as ``--agent-uid``, so the session must run as that user, never as root (a bare ``claude``) or
+    as another user (``setpriv --reuid=0``)."""
     names_stub = _runs_the_stub(cfg.agent_cmd)
     if stub and not names_stub:
         raise SystemExit(f"--stub runs only <python> {STUB_CLAUDE_MD}, not {' '.join(cfg.agent_cmd)!r}")
     if not stub and names_stub:
         raise SystemExit(f"{STUB_CLAUDE_MD} runs only with --stub: a stub result is never a real one")
+    if not stub:
+        if cfg.agent_uid is None or cfg.agent_gid is None:
+            raise SystemExit("a real check runs only as the image's agent user: give --agent-uid and --agent-gid")
+        wanted = agent_command(cfg.agent_uid, cfg.agent_gid)
+        if tuple(cfg.agent_cmd) != wanted:
+            raise SystemExit(f"a real check runs only {shlex.join(wanted)!r}, not {shlex.join(cfg.agent_cmd)!r}")
+
+
+def require_agent_identity(cfg: RunConfig) -> None:
+    """The declared agent uid and gid are the image's agent user's (the #180 review): ``require_isolated_image`` checks
+    the uid; the session's setpriv also takes the gid from the run, so both must be the account's."""
+    import pwd
+
+    try:
+        account = pwd.getpwnam(AGENT_USER)
+    except KeyError as exc:
+        raise SystemExit(f"there is no {AGENT_USER} user to run the check as") from exc
+    if (cfg.agent_uid, cfg.agent_gid) != (account.pw_uid, account.pw_gid):
+        raise SystemExit(
+            f"--agent-uid/--agent-gid are {cfg.agent_uid}/{cfg.agent_gid}, not the {AGENT_USER} user's "
+            f"{account.pw_uid}/{account.pw_gid}"
+        )
 
 
 def claude_md_check(cfg: RunConfig, *, stub: bool = False) -> dict[str, Any]:
@@ -1837,7 +1869,9 @@ def claude_md_check(cfg: RunConfig, *, stub: bool = False) -> dict[str, Any]:
     being written.
 
     A real run (``stub`` False) starts only in the isolated image, as a calibration or measured run does (the #179
-    review): ``require_isolated_image`` passes for each case before its run folder is created or its session starts,
+    review), and runs exactly :func:`agent_command` for the image's agent user (the #180 review):
+    ``require_isolated_image`` and :func:`require_agent_identity` pass for each case before its run folder is created
+    or its session starts (only the case's temporary task copy exists by then),
     so the check never runs a real agent on a developer's machine, past the VM, the key's preflight, the typed
     confirmation and the secret scan. ``stub`` runs the stand-in anywhere, for CI; given the agent user, it is checked
     the same way.
@@ -1852,8 +1886,10 @@ def claude_md_check(cfg: RunConfig, *, stub: bool = False) -> dict[str, Any]:
         with tempfile.TemporaryDirectory() as tmp:  # mode 0700: the task copy and the expected answer
             tasks_root, oracles_root, task_id = _check_case(Path(tmp), case, canary)
             case_cfg = replace(cfg, run_root=out, run_id=case, tasks_root=tasks_root, oracles_root=oracles_root)
-            if not stub or cfg.agent_uid is not None:  # before anything of the case is created or started
+            if not stub or cfg.agent_uid is not None:  # before the run folder is created or the session started
                 require_isolated_image(case_cfg)
+            if not stub:
+                require_agent_identity(case_cfg)
             if case == CHECK_CASES[0]:  # created once, after the first isolation check: an existing one is refused
                 out.mkdir(parents=True)
                 if cfg.agent_uid is not None:
@@ -1903,7 +1939,9 @@ def main(argv: list[str]) -> int:
     p_check.add_argument("--run-id", required=True)
     p_check.add_argument("--model", required=True)
     p_check.add_argument("--code-sha", required=True)
-    p_check.add_argument("--agent-cmd", help="default: claude, or the local stub with --stub")
+    p_check.add_argument(
+        "--agent-cmd", help="default: Claude Code as --agent-uid/--agent-gid through setpriv, or the stub with --stub"
+    )
     p_check.add_argument(
         "--stub", action="store_true", help=f"run {STUB_CLAUDE_MD} instead of Claude Code: plumbing only, for CI"
     )
@@ -1938,9 +1976,14 @@ def main(argv: list[str]) -> int:
     if args.command == "demo":
         return demo()
     if args.command == "claude-md-check":
-        agent = args.agent_cmd or (
-            shlex.join([sys.executable, str(SUITE_DIR / STUB_CLAUDE_MD)]) if args.stub else "claude"
-        )
+        if args.agent_cmd:
+            agent = args.agent_cmd
+        elif args.stub:
+            agent = shlex.join([sys.executable, str(SUITE_DIR / STUB_CLAUDE_MD)])
+        elif args.agent_uid is not None and args.agent_gid is not None:  # the one real command, built here
+            agent = shlex.join(agent_command(args.agent_uid, args.agent_gid))
+        else:
+            agent = "claude"  # refused: a real check needs the agent user
         summary = claude_md_check(
             RunConfig(
                 run_root=args.run_root.resolve(),

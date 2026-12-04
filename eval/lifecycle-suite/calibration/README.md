@@ -104,8 +104,13 @@ Entry point modes (`run.sh`):
     outcome. The exit status is 0 only when both cases pass. Its receipts carry the phase `check`: the check is no
     part of any preregistered analysis, and no report reads it.
   - **Cost:** two short sessions on the workspace's key. Run it with `vm.sh claude-md-check`.
-  - **Only in the image for real:** without `--stub`, the check refuses to start outside the isolated image, before it
-    creates anything, as a calibration or measured run does. It never runs a real agent on a developer's machine.
+  - **Only in the image for real:** without `--stub`, the check refuses to start outside the isolated image, as a
+    calibration or measured run does. It refuses before it creates the run folder or starts a session; by then only
+    the case's temporary task copy exists. It never runs a real agent on a developer's machine.
+  - **Only as the agent user:** a real check runs exactly `setpriv --reuid=<agent uid> --regid=<agent gid>
+    --clear-groups -- claude`, built from `--agent-uid` and `--agent-gid` when `--agent-cmd` is omitted. The uid and
+    gid must be the image's `agent` account's. The isolation check tests access as that user, so the session runs as
+    that user too, never as root. `run.sh` passes exactly this command.
   - **Stub runs:** `runner.py claude-md-check --stub` runs the same check anywhere with `stub_claude_md.py`, a
     stand-in for `claude -p`.
     - **Its command:** with `--stub`, the agent command must be exactly a Python interpreter running a file of that

@@ -214,11 +214,54 @@ def test_a_real_check_outside_the_isolated_image_is_refused_before_anything_star
     # first on PATH: a regressed guard would start this stand-in (and leave the marker), never an installed claude
     monkeypatch.setenv("PATH", f"{claude.parent}{os.pathsep}{os.environ.get('PATH', '')}")
     common = ["claude-md-check", "--run-root", str(tmp_path / "runs"), "--model", "m", "--code-sha", "t"]
-    with pytest.raises(SystemExit, match="starts only in the isolated image"):
+    with pytest.raises(SystemExit, match="give --agent-uid and --agent-gid"):
         runner.main([*common, "--run-id", "real", "--agent-cmd", str(claude)])
+    with pytest.raises(SystemExit, match="give --agent-uid and --agent-gid"):
+        runner.main([*common, "--run-id", "default"])  # no agent user: the default is a bare claude, refused
+    # the canonical command, built from the agent user's ids: it passes the mode check, then isolation refuses it here
     with pytest.raises(SystemExit, match="starts only in the isolated image"):
-        runner.main([*common, "--run-id", "default"])  # --agent-cmd defaults to claude
+        runner.main([*common, "--run-id", "canonical", "--agent-uid", "1001", "--agent-gid", "1001"])
     assert not marker.exists() and not (tmp_path / "runs").exists()
+
+
+def _real_cfg(tmp_path: Path, command: list[str], uid: int = 1001, gid: int = 1001) -> Any:
+    return runner.replace(_cfg(tmp_path, command), agent_uid=uid, agent_gid=gid)
+
+
+def test_a_real_check_runs_only_the_canonical_command_for_its_agent_user(tmp_path: Path) -> None:
+    """The #180 review: isolation is tested as --agent-uid, so the session must run as that user, never as root."""
+    canonical = ["setpriv", "--reuid=1001", "--regid=1001", "--clear-groups", "--", "claude"]
+    runner.check_agent_mode(_real_cfg(tmp_path, canonical), stub=False)
+    assert list(runner.agent_command(1001, 1001)) == canonical
+    refused = (
+        ["claude"],  # the right uid declared, but Claude runs as the root harness
+        ["setpriv", "--reuid=0", "--regid=0", "--clear-groups", "--", "claude"],  # as root
+        ["setpriv", "--reuid=1002", "--regid=1002", "--clear-groups", "--", "claude"],  # as another user
+        ["setpriv", "--reuid=1001", "--regid=1001", "--", "claude"],  # keeps the harness's groups
+        ["setpriv", "--reuid=1001", "--regid=1001", "--clear-groups", "--", "/usr/bin/claude", "--extra"],
+    )
+    for command in refused:
+        with pytest.raises(SystemExit, match="a real check runs only 'setpriv --reuid=1001 --regid=1001"):
+            runner.check_agent_mode(_real_cfg(tmp_path, command), stub=False)
+    with pytest.raises(SystemExit, match="give --agent-uid and --agent-gid"):
+        runner.check_agent_mode(_cfg(tmp_path, canonical), stub=False)  # the command, but no declared user
+
+
+def test_the_declared_agent_ids_must_be_the_agent_accounts(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    import pwd
+
+    account = type("Account", (), {"pw_uid": 1001, "pw_gid": 1001})()
+    monkeypatch.setattr(pwd, "getpwnam", lambda name: account if name == "agent" else None)
+    runner.require_agent_identity(_real_cfg(tmp_path, ["claude"]))
+    with pytest.raises(SystemExit, match="are 1001/0, not the agent user's 1001/1001"):
+        runner.require_agent_identity(_real_cfg(tmp_path, ["claude"], gid=0))  # root's group behind the agent's uid
+
+    def missing(name: str) -> None:
+        raise KeyError(name)
+
+    monkeypatch.setattr(pwd, "getpwnam", missing)
+    with pytest.raises(SystemExit, match="there is no agent user"):
+        runner.require_agent_identity(_real_cfg(tmp_path, ["claude"]))
 
 
 def test_the_agent_must_match_the_mode(tmp_path: Path) -> None:
@@ -239,4 +282,6 @@ def test_the_agent_must_match_the_mode(tmp_path: Path) -> None:
     runner.check_agent_mode(_cfg(tmp_path, image_stub), stub=True)  # the image's plumbing run, as run there
     with pytest.raises(SystemExit, match="runs only with --stub"):
         runner.claude_md_check(_cfg(tmp_path, [sys.executable, str(STUB)]))  # the stub never passes as real
+    with pytest.raises(SystemExit, match="runs only with --stub"):
+        runner.claude_md_check(_real_cfg(tmp_path, image_stub))  # not even as the agent user
     assert not (tmp_path / "runs").exists()
