@@ -56,7 +56,7 @@ def test_the_stub_passes_both_cases_and_leaves_nothing_behind(tmp_path: Path) ->
     for case in runner.CHECK_CASES:
         result = summary["cases"][case]
         assert result["valid"] and result["answer_exact"] and result["tool_calls"] == {"Write": 1}
-        assert result["sessions_left"] == [] and result["sessions"] == 1
+        assert result["sessions_left"] == [] and result["sessions"] == 1 and result["tools_as_asked"]
     out = tmp_path / "runs" / "check"
     assert json.loads((out / runner.CHECK_SUMMARY).read_text(encoding="utf-8")) == summary
     assert (out / runner.CHECK_SUMMARY).stat().st_mode & 0o777 == 0o600
@@ -134,6 +134,10 @@ def test_a_leftover_session_folder_another_tool_or_another_receipt_count_fails_t
     area.mkdir()
     assert runner._check_result([good], area)["passed"]
     assert not runner._check_result([{**good, "tool_calls": {"Write": 1, "Bash": 1}}], area)["passed"]
+    # the #179 review: an answer no recorded Write produced, or written more than once, is not the asked-for evidence
+    for calls in ({}, {"Write": 2}):
+        result = runner._check_result([{**good, "tool_calls": calls}], area)
+        assert not result["passed"] and not result["tools_as_asked"] and result["answer_exact"]
     assert not runner._check_result([good, good], area)["passed"]  # one session only
     assert runner._check_result([], area)["invalid_reason"] == "no_receipt"  # a clean failure, never an IndexError
     (area / "stranded").mkdir()

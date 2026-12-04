@@ -95,8 +95,9 @@ Entry point modes (`run.sh`):
   - **`present`** runs after it. Its `CLAUDE.md` names a canary made for this invocation (`CANARY-` and 32 hex
     digits), so no canary is ever committed. Its `ANSWER.md` must be exactly that canary, after whitespace is
     normalised.
-  - **Fail closed:** a case passes only with a valid session, an exact answer, no tool but `Write` (a session that
-    read `CLAUDE.md` with a tool would prove nothing), and no session folder left behind. Each case's task copy and
+  - **Fail closed:** a case passes only with a valid session, an exact answer, exactly one recorded `Write` and no
+    other tool call (a session that read `CLAUDE.md` with a tool would prove nothing, and an answer no recorded
+    `Write` produced was not observed being written), and no session folder left behind. Each case's task copy and
     expected answer sit in a temporary folder of the harness's, removed when the case ends; a removal that fails
     stops the check.
   - **Output:** `claude-md-check.json` in the run records the model, the code SHA, the agent command and each case's

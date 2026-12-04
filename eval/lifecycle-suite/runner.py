@@ -1743,7 +1743,9 @@ def _check_demo_correction(receipt: dict[str, Any]) -> list[str]:
 CHECK_TASK_DIR = SUITE_DIR / "fixtures" / "check-tasks" / "claude-md-check"
 CHECK_ARM = "claude_md"  # the arm whose correction is a CLAUDE.md entry (decision B1)
 CHECK_CASES = ("absent", "present")  # in this order: the canary does not exist yet while the absent case runs
-CHECK_ANSWER_TOOLS = frozenset({"Write"})  # any other tool could have read CLAUDE.md instead of loading it
+# The only tool calls a passing case may record: one Write of ANSWER.md, as the prompt asks. Any other tool could have
+# read CLAUDE.md instead of loading it, and an answer with no recorded Write was not observed being written.
+CHECK_TOOL_CALLS = {"Write": 1}
 CHECK_SUMMARY = "claude-md-check.json"
 CHECK_TIMEOUT_S = 300.0
 STUB_CLAUDE_MD = "stub_claude_md.py"  # the check's stand-in for claude -p, for CI and the image's plumbing run
@@ -1773,13 +1775,14 @@ def _check_case(root: Path, case: str, canary: str | None) -> tuple[Path, Path, 
 
 
 def _check_result(receipts: list[dict[str, Any]], sessions_area: Path) -> dict[str, Any]:
-    """One case's outcome: its one session is valid and its ANSWER.md exactly the expected word, written with no tool
-    but Write, after which no session folder is left behind (and no agent process survived, or the session is
-    invalid). Any other number of receipts fails the case."""
+    """One case's outcome: its one session is valid and its ANSWER.md exactly the expected word, written with exactly
+    one recorded Write and no other tool call, after which no session folder is left behind (and no agent process
+    survived, or the session is invalid). Any other number of receipts fails the case."""
     if not receipts:  # never expected (a chain always writes session 0's receipt), but never a crash either
         receipts = [{"valid": False, "invalid_reason": "no_receipt", "outcome": None, "tool_calls": {}}]
     receipt = receipts[-1]
-    other_tools = sorted(set(receipt["tool_calls"]) - CHECK_ANSWER_TOOLS)
+    other_tools = sorted(set(receipt["tool_calls"]) - set(CHECK_TOOL_CALLS))
+    tools_ok = receipt["tool_calls"] == CHECK_TOOL_CALLS
     left = sorted(p.name for p in sessions_area.iterdir()) if sessions_area.is_dir() else []
     exact = len(receipts) == 1 and receipt["valid"] and receipt.get("checker_passed") is True
     return {
@@ -1790,7 +1793,8 @@ def _check_result(receipts: list[dict[str, Any]], sessions_area: Path) -> dict[s
         "tool_calls": receipt["tool_calls"],
         "tools_besides_write": other_tools,
         "sessions_left": left,
-        "passed": bool(exact and receipt["outcome"] == "passed" and not other_tools and not left),
+        "tools_as_asked": tools_ok,
+        "passed": bool(exact and receipt["outcome"] == "passed" and tools_ok and not left),
     }
 
 
@@ -1802,8 +1806,9 @@ def claude_md_check(cfg: RunConfig) -> dict[str, Any]:
     CLAUDE.md, which must answer exactly NONE; then ``present``, whose CLAUDE.md names a canary made for this
     invocation, which must answer exactly that canary. The canary is made after the absent run ends, and each case's
     task copy and expected answer live in a temporary folder of the harness's, removed when the case ends (a removal
-    that fails raises, and the check stops). A case passes only with no tool but Write, so the canary came from the
-    loaded instructions, never from reading the file.
+    that fails raises, and the check stops). A case passes only with exactly one recorded Write and no other tool
+    call, so the canary came from the loaded instructions, never from reading the file, and the answer was observed
+    being written.
     """
     out = cfg.run_root / cfg.run_id
     out.mkdir(parents=True)
