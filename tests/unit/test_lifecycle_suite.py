@@ -232,3 +232,42 @@ def test_a_second_verdict_is_treated_as_tampering(tmp_path: Path) -> None:
     workspace.mkdir()
     passed, detail = checker_support.run_driver(workspace, oracle)
     assert passed is False and "tampered" in detail
+
+
+# Claude Code reads a workspace's AGENTS.md as project instructions when the workspace has no CLAUDE.md: that is the
+# default "Project instructions" setting since v2.1.277 (Claude Code docs, "How Claude remembers your project"), and
+# the image pins Claude Code 2.1.288. A task that carried one would hand every arm's session instructions the arm
+# never chose, so no task may.
+AGENTS_FILE = "agents.md"  # matched case-insensitively: the image's file system is case-sensitive, a Mac's is not
+TASK_ROOTS = (TASKS_ROOT, SUITE_DIR / "fixtures" / "demo-tasks", SUITE_DIR / "fixtures" / "check-tasks")
+
+
+def _workspace_sources(roots: tuple[Path, ...]) -> list[Path]:
+    """Every folder a task copies into a session's workspace: its tree and each of its overlays (prepare_session)."""
+    sources: list[Path] = []
+    for root in roots:
+        for task in sorted(p for p in root.iterdir() if (p / "task.json").is_file()):
+            sources += [d for d in (task / "tree", *sorted((task / "overlays").glob("*"))) if d.is_dir()]
+    return sources
+
+
+def _agents_files(roots: tuple[Path, ...]) -> list[Path]:
+    return [p for d in _workspace_sources(roots) for p in d.rglob("*") if p.name.lower() == AGENTS_FILE]
+
+
+def test_no_task_carries_an_agents_md_into_a_session() -> None:
+    sources = _workspace_sources(TASK_ROOTS)
+    assert all(any(root in s.parents for s in sources) for root in TASK_ROOTS)  # each root's trees are scanned
+    assert any(s.parent.name == "overlays" for s in sources)  # and the overlays
+    assert _agents_files(TASK_ROOTS) == []
+
+
+def test_the_scan_finds_an_agents_md_in_a_tree_or_an_overlay(tmp_path: Path) -> None:
+    task = tmp_path / "tasks" / "t"
+    (task / "tree" / "docs").mkdir(parents=True)
+    (task / "overlays" / "s1").mkdir(parents=True)
+    (task / "task.json").write_text("{}", encoding="utf-8")
+    (task / "tree" / "docs" / "AGENTS.md").write_text("x", encoding="utf-8")
+    (task / "overlays" / "s1" / "Agents.md").write_text("x", encoding="utf-8")
+    found = _agents_files((tmp_path / "tasks",))
+    assert sorted(p.relative_to(task).as_posix() for p in found) == ["overlays/s1/Agents.md", "tree/docs/AGENTS.md"]
