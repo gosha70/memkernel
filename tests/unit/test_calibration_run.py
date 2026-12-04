@@ -380,6 +380,7 @@ def test_the_claude_md_check_runs_preflight_then_the_check_and_the_scan(tmp_path
         and "--model claude-sonnet-5-5 --code-sha test" in runner
     )
     assert re.search(r"--run-id claude-md-check-\d{8}T\d{6}Z", runner) and "--hooks-dir" not in runner
+    assert "--stub" not in runner  # run.sh only ever runs the real check
     assert "workspace: wrkspc_test (matches CALIBRATION_WORKSPACE_ID)" in completed.stdout  # preflight ran first
     assert _scanned(calls) and "claude-md-check output: " in completed.stdout
     env.update(STUB_RUNNER_EXIT="1", CALIBRATION_RUN_ID="failed-check")  # a failed check fails the mode, scanned too
