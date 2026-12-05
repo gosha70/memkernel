@@ -166,6 +166,20 @@ def test_the_image_installs_the_arms_own_wiki_studio_pin() -> None:
     assert "wiki-studio.txt" not in dockerfile
 
 
+def test_the_image_gives_the_agent_and_grader_accounts_the_ids_it_declares() -> None:
+    """The agent and grader accounts' uid and gid are the LC_* values run.sh and the runner use: a paid run refuses
+    unless --agent-uid/--agent-gid are the agent account's. ``useradd --user-group`` alone picked gids 999 and 998."""
+    dockerfile = (SUITE_DIR / "calibration" / "Dockerfile").read_text(encoding="utf-8")
+    env = dict(re.findall(r"^\s+(LC_(?:AGENT|GRADER)_[UG]ID)=(\d+)", dockerfile, re.M))
+    for user in ("agent", "grader"):
+        uid, gid = env[f"LC_{user.upper()}_UID"], env[f"LC_{user.upper()}_GID"]
+        assert f"groupadd --system --gid {gid} {user}" in dockerfile
+        assert re.search(rf"useradd --system --no-create-home --uid {uid} --gid {gid} .* {user} \\$", dockerfile, re.M)
+    assert "--user-group" not in dockerfile
+    built = " ".join(f"{env[f'LC_{u}_UID']}:{env[f'LC_{u}_GID']}" for u in ("AGENT", "GRADER"))
+    assert f'= "{built}"' in dockerfile  # the build fails unless the accounts got exactly these ids
+
+
 GOVERNED_WHEEL_SHA256 = "0de8bcc9c83a0fb9e2fdbe316223e48829ea18c7d8845966a85c62c9676140a5"  # PyPI's, checked by hand
 
 

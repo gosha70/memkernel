@@ -219,6 +219,8 @@ def test_an_lc_correct_calibration_is_graded_with_three_outcomes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(runner, "require_isolated_image", lambda cfg: None)  # the stub agent needs no image
+    monkeypatch.setattr(runner, "require_agent_command", lambda cfg, what: None)  # nor the agent user's command
+    monkeypatch.setattr(runner, "require_agent_identity", lambda cfg: None)  # nor its account
     receipts_path = runner.run(_cfg(tmp_path, "calibration"), ["demo-correct"], ["bare", "informed"], runs=1)
     receipts = [json.loads(line) for line in receipts_path.read_text(encoding="utf-8").splitlines()]
     final = [r for r in receipts if r["stage"] == "evaluation"]
@@ -927,6 +929,53 @@ def test_the_image_check_passes_only_with_both_users_and_a_repository_the_agent_
         runner.require_isolated_image(cfg)
 
 
+class _PastTheGuardsError(Exception):
+    """Raised by the first step after a paid run's guards: the guards passed, and nothing was created."""
+
+
+def _agent_cfg(tmp_path: Path, phase: str, cmd: tuple[str, ...], uid: int | None, gid: int | None) -> Any:
+    from dataclasses import replace
+
+    return replace(_cfg(tmp_path, phase), agent_cmd=cmd, agent_uid=uid, agent_gid=gid)  # type: ignore[type-var]
+
+
+@pytest.mark.parametrize("phase", ["calibration", "measured"])
+def test_a_paid_run_in_the_image_runs_only_the_agent_users_exact_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: str
+) -> None:
+    """Past the isolation check, a paid run still refuses any command but run.sh's for the agent account: the check
+    tests access as ``--agent-uid``, so a bare ``claude`` (root) or another user's setpriv would read the oracles."""
+    _image(monkeypatch, readable=set())
+    monkeypatch.setattr(runner, "_inside_checkout", lambda path: False)  # its git call is not the image's
+
+    def past(*args: object) -> None:
+        raise _PastTheGuardsError
+
+    monkeypatch.setattr(runner, "check_cli_pin", past)  # the first step after the guards
+    canonical = runner.agent_command(1001, 1001)
+    stub = (sys.executable, str(SUITE_DIR / "stub_agent.py"))
+    refused = [
+        (
+            ("claude",),
+            1001,
+            1001,
+            f"a {phase} run runs only 'setpriv --reuid=1001 --regid=1001 --clear-groups -- claude'",
+        ),
+        (("setpriv", "--reuid=0", "--regid=0", "--clear-groups", "--", "claude"), 1001, 1001, "not 'setpriv --reuid=0"),
+        (("setpriv", "--reuid=1001", "--regid=1001", "--", "claude"), 1001, 1001, f"a {phase} run runs only"),
+        (stub, 1001, 1001, f"a {phase} run runs only"),
+        (canonical, 1001, None, f"a {phase} run runs only as the image's agent user"),
+        (runner.agent_command(1001, 1002), 1001, 1002, "--agent-uid/--agent-gid are 1001/1002, not the agent user's"),
+    ]
+    for cmd, uid, gid, message in refused:
+        with pytest.raises(SystemExit, match=re.escape(message)):
+            runner.run(_agent_cfg(tmp_path, phase, cmd, uid, gid), ["demo-correct"], ["bare"], runs=1)
+        assert not (tmp_path / "runs" / "t").exists()  # refused before anything is created
+    with pytest.raises(_PastTheGuardsError):  # run.sh's exact arguments pass every guard
+        runner.run(_agent_cfg(tmp_path, phase, canonical, 1001, 1001), ["demo-correct"], ["bare"], runs=1)
+    assert not (tmp_path / "runs" / "t").exists()
+
+
 PROBES = json.loads((Path(__file__).resolve().parents[1] / "fixtures" / "lc-correct" / "probes.json").read_text())
 
 
@@ -1107,6 +1156,8 @@ def test_the_checker_says_why_an_answer_is_other(text: str | None, reason: str |
 
 def test_receipts_record_why_an_answer_is_other(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(runner, "require_isolated_image", lambda cfg: None)  # the stub agent needs no image
+    monkeypatch.setattr(runner, "require_agent_command", lambda cfg, what: None)  # nor the agent user's command
+    monkeypatch.setattr(runner, "require_agent_identity", lambda cfg: None)  # nor its account
     receipts_path = runner.run(_cfg(tmp_path, "calibration"), ["demo-correct"], ["bare"], runs=1)
     (final,) = [
         r for r in map(json.loads, receipts_path.read_text(encoding="utf-8").splitlines()) if r["position"] == 1
