@@ -422,6 +422,8 @@ def _stub_run(
     )
     monkeypatch.setattr(runner, "_inside_checkout", lambda path: False)
     monkeypatch.setattr(runner, "require_isolated_image", lambda cfg: None)  # the stub agent needs no image
+    monkeypatch.setattr(runner, "require_agent_command", lambda cfg, what: None)  # nor the agent user's command
+    monkeypatch.setattr(runner, "require_agent_identity", lambda cfg: None)  # nor its account
     path = runner.run(cfg, list(tasks), arms, runs=1)
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
 
@@ -1009,6 +1011,8 @@ def test_a_session_whose_key_is_refused_is_invalid_not_a_failure_of_the_arm(
     )
     monkeypatch.setattr(runner, "_inside_checkout", lambda path: False)
     monkeypatch.setattr(runner, "require_isolated_image", lambda cfg: None)  # the stub agent needs no image
+    monkeypatch.setattr(runner, "require_agent_command", lambda cfg, what: None)  # nor the agent user's command
+    monkeypatch.setattr(runner, "require_agent_identity", lambda cfg: None)  # nor its account
     path = runner.run(cfg, ["demo-retain"], ["bare"], runs=1)
     receipts = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
     assert len(receipts) == 1  # the chain stops at the invalid session
@@ -1061,6 +1065,8 @@ def test_a_key_refused_after_the_agent_has_acted_still_makes_the_session_invalid
     )
     monkeypatch.setattr(runner, "_inside_checkout", lambda path: False)
     monkeypatch.setattr(runner, "require_isolated_image", lambda cfg: None)  # the stub agent needs no image
+    monkeypatch.setattr(runner, "require_agent_command", lambda cfg, what: None)  # nor the agent user's command
+    monkeypatch.setattr(runner, "require_agent_identity", lambda cfg: None)  # nor its account
     path = runner.run(cfg, ["demo-retain"], ["bare"], runs=1)
     first, second = (json.loads(line) for line in path.read_text(encoding="utf-8").splitlines())
     assert first["valid"] is True and first["position"] == 0

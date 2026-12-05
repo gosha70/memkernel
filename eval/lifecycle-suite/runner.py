@@ -1207,6 +1207,9 @@ def run(cfg: RunConfig, task_ids: list[str], arm_names: list[str], runs: int, ob
 
     The CLI refuses a calibration or measured phase without ``--shared-cache``; callers outside the CLI must pass
     a shared cache for those phases themselves, or the memkernel server goes online for its embedding model.
+
+    A calibration or measured run starts only in the isolated image, and runs exactly :func:`agent_command` for the
+    image's agent user and group: all three checks pass before anything is created or spent.
     """
     if cfg.agent_uid is not None and os.geteuid() not in (0, cfg.agent_uid):
         raise SystemExit("--agent-uid needs the harness to run as root: it hands each session to that user and back")
@@ -1220,6 +1223,8 @@ def run(cfg: RunConfig, task_ids: list[str], arm_names: list[str], runs: int, ob
     refuse_misplaced_arms(cfg.phase, tasks, arms)
     if cfg.phase in (CALIBRATION_PHASE, MEASURED_PHASE):  # every check before anything is created or spent
         require_isolated_image(cfg)
+        require_agent_command(cfg, f"a {cfg.phase} run")  # the session runs as the user the isolation check tested
+        require_agent_identity(cfg)
         if any(arm.wiki_governed for arm in arms):
             cfg = replace(cfg, wiki_studio_cmd=resolve_curator_cli(cfg.wiki_studio_cmd))
         for arm in arms:  # the governed arms' pin is checked on the curator executable the runner invokes
@@ -1815,40 +1820,45 @@ def _runs_the_stub(command: tuple[str, ...]) -> bool:
 
 
 def agent_command(uid: int, gid: int) -> tuple[str, ...]:
-    """The one command a real check runs: Claude Code as the declared agent user, with no other groups (the #180
-    review). It is the command run.sh passes."""
+    """The one command a real check, a calibration run or a measured run runs: Claude Code as the declared agent user,
+    with no other groups (the #180 review). It is the command run.sh passes."""
     return ("setpriv", f"--reuid={uid}", f"--regid={gid}", "--clear-groups", "--", "claude")
+
+
+def require_agent_command(cfg: RunConfig, what: str) -> None:
+    """``what`` (a real check, a calibration or a measured run) runs exactly :func:`agent_command` for its declared
+    agent user: ``require_isolated_image`` tests access as ``--agent-uid``, so the session must run as that user,
+    never as root (a bare ``claude``) or as another user (``setpriv --reuid=0``)."""
+    if cfg.agent_uid is None or cfg.agent_gid is None:
+        raise SystemExit(f"{what} runs only as the image's agent user: give --agent-uid and --agent-gid")
+    wanted = agent_command(cfg.agent_uid, cfg.agent_gid)
+    if tuple(cfg.agent_cmd) != wanted:
+        raise SystemExit(f"{what} runs only {shlex.join(wanted)!r}, not {shlex.join(cfg.agent_cmd)!r}")
 
 
 def check_agent_mode(cfg: RunConfig, stub: bool) -> None:
     """The check's agent must match its mode (the #179 review): ``--stub`` runs only the stand-in, and a real run never
-    does, so a real ``claude`` can never pass under the stub's label, nor the stub as a real result.
-
-    A real run also runs exactly :func:`agent_command` for its declared agent user (the #180 review): the isolation
-    check tests access as ``--agent-uid``, so the session must run as that user, never as root (a bare ``claude``) or
-    as another user (``setpriv --reuid=0``)."""
+    does, so a real ``claude`` can never pass under the stub's label, nor the stub as a real result. A real run also
+    runs exactly :func:`agent_command` for its declared agent user (the #180 review: :func:`require_agent_command`)."""
     names_stub = _runs_the_stub(cfg.agent_cmd)
     if stub and not names_stub:
         raise SystemExit(f"--stub runs only <python> {STUB_CLAUDE_MD}, not {' '.join(cfg.agent_cmd)!r}")
     if not stub and names_stub:
         raise SystemExit(f"{STUB_CLAUDE_MD} runs only with --stub: a stub result is never a real one")
     if not stub:
-        if cfg.agent_uid is None or cfg.agent_gid is None:
-            raise SystemExit("a real check runs only as the image's agent user: give --agent-uid and --agent-gid")
-        wanted = agent_command(cfg.agent_uid, cfg.agent_gid)
-        if tuple(cfg.agent_cmd) != wanted:
-            raise SystemExit(f"a real check runs only {shlex.join(wanted)!r}, not {shlex.join(cfg.agent_cmd)!r}")
+        require_agent_command(cfg, "a real check")
 
 
 def require_agent_identity(cfg: RunConfig) -> None:
     """The declared agent uid and gid are the image's agent user's (the #180 review): ``require_isolated_image`` checks
-    the uid; the session's setpriv also takes the gid from the run, so both must be the account's."""
+    the uid; the session's setpriv also takes the gid from the run, so both must be the account's. A real check and a
+    calibration or measured run each require it."""
     import pwd
 
     try:
         account = pwd.getpwnam(AGENT_USER)
     except KeyError as exc:
-        raise SystemExit(f"there is no {AGENT_USER} user to run the check as") from exc
+        raise SystemExit(f"there is no {AGENT_USER} user to run the session as") from exc
     if (cfg.agent_uid, cfg.agent_gid) != (account.pw_uid, account.pw_gid):
         raise SystemExit(
             f"--agent-uid/--agent-gid are {cfg.agent_uid}/{cfg.agent_gid}, not the {AGENT_USER} user's "

@@ -102,8 +102,10 @@ RUN python -m venv /opt/mk-venv \
       echo "# governed wiki-studio venv (pip freeze):"; \
       /opt/ws-governed-venv/bin/pip freeze --all; } > /opt/environment.txt
 
-RUN useradd --system --no-create-home --uid 1001 --user-group --shell /usr/sbin/nologin agent \
- && useradd --system --no-create-home --uid 1002 --user-group --shell /usr/sbin/nologin grader \
+RUN groupadd --system --gid 1001 agent && groupadd --system --gid 1002 grader \
+ && useradd --system --no-create-home --uid 1001 --gid 1001 --shell /usr/sbin/nologin agent \
+ && useradd --system --no-create-home --uid 1002 --gid 1002 --shell /usr/sbin/nologin grader \
+ && test "$(id -u agent):$(id -g agent) $(id -u grader):$(id -g grader)" = "1001:1001 1002:1002" \
  && command -v setpriv && test -x /usr/bin/kill \
  && mkdir -p /opt/agent-tools /runs \
  && cp /opt/memkernel/templates/hooks/*.py /opt/memkernel/eval/lifecycle-suite/hook_ledger.py \

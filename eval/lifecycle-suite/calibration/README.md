@@ -51,7 +51,10 @@ in `/opt/memkernel`, with every task's prompts, corrections, oracles and referen
 scripts, the hook ledger and the demo's stub agent come from the world-readable `/opt/agent-tools`. The image
 build fails if `agent` can list `/opt/memkernel`. When a session ends, every process of the `agent` user is killed with
 `setpriv --reuid=<agent> -- kill -KILL -- -1`, and the session is invalid if any survives. That kills everything the
-user owns, so the runner runs one session at a time, as it always has. Grading
+user owns, so the runner runs one session at a time, as it always has. A calibration or measured run
+refuses to start, before it creates anything, unless `--agent-cmd` is exactly `setpriv --reuid=<agent uid>
+--regid=<agent gid> --clear-groups -- claude` and `--agent-uid` and `--agent-gid` are the `agent` account's ids, so
+no session runs as root. The image fixes those ids at 1001 and 1001 (the `grader` account's at 1002 and 1002); `run.sh` passes exactly this. Grading
 runs the agent's code as a second unprivileged user, `grader`, never as root, and kills its processes afterwards.
 The correction helpers and the gate check (memkernel_ops, the wiki-studio CLI) also run as `grader`, since they
 open files the agent wrote. Each session's hook ledger is kept outside the session's folder.
