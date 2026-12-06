@@ -89,6 +89,7 @@ class MemKernelSettings(BaseSettings):
     episode_ttl_days: int = 30  # base TTL for short-term `episode` memories
     observation_ttl_days: int = 7  # base TTL for short-term `observation` memories
     task_ttl_hours: int = 24  # base TTL for working-memory `task` records
+    lesson_ttl_days: int = 90  # base TTL for accepted, unpromoted (short-term) `lesson` memories (memkernel-0-19 P1)
     access_boost: float = 0.5  # each recall extends TTL by this fraction of the base TTL
     recency_half_life_days: float = 7.0  # recency decay half-life for short-term memories
 

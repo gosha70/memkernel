@@ -59,7 +59,7 @@ from memkernel.core.models import (  # noqa: E402
     has_wiki_identity,
 )
 from memkernel.memory.dedup import compute_content_hash  # noqa: E402
-from memkernel.memory.lifecycle import memory_is_expired  # noqa: E402
+from memkernel.memory.lifecycle import hidden_as_expired  # noqa: E402
 from memkernel.storage.chroma import ChromaVectorStore  # noqa: E402
 
 if TYPE_CHECKING:
@@ -252,7 +252,7 @@ def judge(
     owner_id = _owner_id(ref_id, memory, legacy or {})
     subject = store.get_by_id(owner_id) if owner_id else memory  # a chunk is judged by its file record
     judged = Judged(ref_id, [], owner=owner_id or "")
-    if subject is None or memory_is_expired(subject, settings):
+    if subject is None or hidden_as_expired(subject, settings):  # a lesson past its expires_at too (memkernel-0-19 D5)
         judged.statuses = [MISSING]
         return judged
     judged.source, judged.scope = subject.source, subject.scope

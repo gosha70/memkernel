@@ -36,6 +36,8 @@ def get_ttl_days(
         return float(settings.observation_ttl_days)
     if memory_type == MemoryType.TASK:
         return settings.task_ttl_hours / 24.0
+    if memory_type == MemoryType.LESSON:
+        return float(settings.lesson_ttl_days)
     return None
 
 

@@ -239,6 +239,7 @@ def register_memory_tools(server: MCPServer[Any]) -> None:
         """Promote a short-term/working memory into a long-term type (decision, convention,
         fact, code, procedure). Pass the distilled `content`; defaults to the original text.
         Returns the new ref_id; the source memory is kept and linked via promoted_from.
+        A lesson is promoted only to lesson (a long-term copy with the same fields); no other type to lesson.
         The new memory keeps the source's scope; scope="project" shares it with every caller.
         agent_id, task_id: the caller (default: MEMKERNEL_AGENT_ID, MEMKERNEL_TASK_ID); another agent's or
         task's memory is not found.

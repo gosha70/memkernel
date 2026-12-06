@@ -26,6 +26,9 @@ logger = logging.getLogger(__name__)
 LESSON_DECISIONS: tuple[str, ...] = ("accepted", "rejected", "deferred")
 LESSON_APPLICABILITY: tuple[str, ...] = ("general", "domain", "repo")
 APPLICABILITY_REPO = "repo"
+# A lesson with one of these decisions is written long-term and never purged (D9): what did not work, or waits for
+# review, is evidence a later task must still find.
+LESSON_LONG_TERM_DECISIONS: frozenset[str] = frozenset({"rejected", "deferred"})
 LESSON_SCHEMA_VERSIONS: tuple[str, ...] = ("1",)  # the versions memkernel reads (D6)
 
 # The lesson object's field names (FR-001, D3, P4).

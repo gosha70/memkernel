@@ -4,8 +4,11 @@
 
 from __future__ import annotations
 
+import importlib.util
+import sys
 import uuid
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import chromadb
@@ -22,7 +25,7 @@ from memkernel.core.lessons import (
     parse_lesson,
     parse_lesson_filter,
 )
-from memkernel.core.models import Caller, LessonFilter, MemoryType
+from memkernel.core.models import EXCLUDED_EXPIRED, Caller, LessonFilter, MemoryTier, MemoryType, RecallReceipt
 from memkernel.factory import build_service
 from tests.conftest import MockEmbedding
 
@@ -34,8 +37,8 @@ pytestmark = pytest.mark.unit
 CONTENT = "Add a guardrail that refuses edits to generated files."
 
 
-def _service() -> MemoryService:
-    settings = MemKernelSettings(project_id=f"lessons-{uuid.uuid4().hex[:8]}", chroma_persist_path="")
+def _service(**overrides: Any) -> MemoryService:
+    settings = MemKernelSettings(project_id=f"lessons-{uuid.uuid4().hex[:8]}", chroma_persist_path="", **overrides)
     return build_service(settings, embedding=MockEmbedding(), chroma_client=chromadb.EphemeralClient())
 
 
@@ -345,3 +348,156 @@ def test_a_retry_of_an_expired_lesson_dedups_into_it() -> None:
     past = _lesson(expires_at=(datetime.now(UTC) - timedelta(days=1)).isoformat())
     ref = svc.retain(CONTENT, MemoryType.LESSON, lesson=past)
     assert svc.retain(CONTENT, MemoryType.LESSON, lesson=past) == ref
+
+
+# --- US3, SC-12 (D9): the tier follows the decision ---
+
+
+def _age(svc: MemoryService, ref: str, days: float) -> None:
+    svc._vector_store.update_metadata(ref, {"timestamp": (datetime.now(UTC) - timedelta(days=days)).isoformat()})
+
+
+def _past() -> str:
+    return (datetime.now(UTC) - timedelta(minutes=1)).isoformat()
+
+
+@pytest.mark.parametrize(
+    ("decision", "tier"),
+    [("accepted", MemoryTier.SHORT_TERM), ("rejected", MemoryTier.LONG_TERM), ("deferred", MemoryTier.LONG_TERM)],
+)
+def test_the_tier_follows_the_decision(decision: str, tier: MemoryTier) -> None:
+    svc = _service()
+    memory = svc.get(svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson(decision=decision)), touch=False)
+    assert memory is not None and memory.tier == tier
+
+
+def test_a_review_outcome_never_drops_below_the_lesson_it_supersedes() -> None:
+    svc = _service()
+    rejected = svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson(decision="rejected"))
+    accepted = svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson(), supersedes=rejected)
+    short = svc.retain("Another edit.", MemoryType.LESSON, lesson=_lesson())
+    replaced = svc.retain("Another edit, revised.", MemoryType.LESSON, lesson=_lesson(), supersedes=short)
+    tiers = {ref: m.tier for ref in (accepted, replaced) if (m := svc.get(ref, touch=False)) is not None}
+    assert tiers == {accepted: MemoryTier.LONG_TERM, replaced: MemoryTier.SHORT_TERM}
+
+
+def test_a_rejected_lesson_is_never_purged_and_an_accepted_one_is_after_its_window() -> None:
+    svc = _service(lesson_ttl_days=90)
+    rejected = svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson(decision="rejected"))
+    accepted = svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson())
+    fresh = svc.retain("A fresh edit.", MemoryType.LESSON, lesson=_lesson())
+    _age(svc, rejected, 10_000)
+    _age(svc, accepted, 91)
+    assert svc.forget_expired() == 1
+    assert svc.get(accepted, touch=False) is None
+    assert svc.get(rejected, touch=False) is not None and svc.get(fresh, touch=False) is not None
+
+
+def test_a_retried_accepted_lesson_restarts_its_retention_window() -> None:
+    """A dedup hit refreshes ``timestamp``, as for every record, and the purge counts the window from it."""
+    svc = _service(lesson_ttl_days=90)
+    ref = svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson())
+    _age(svc, ref, 91)
+    assert svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson()) == ref
+    assert svc.forget_expired() == 0 and svc.get(ref, touch=False) is not None
+
+
+# --- US3, SC-5 (D5): expires_at hides a lesson and deletes nothing ---
+
+
+def test_a_lesson_past_its_expires_at_is_left_out_of_recall_and_counted_as_expired() -> None:
+    svc = _service()
+    expired = svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson(expires_at=_past()))
+    future = (datetime.now(UTC) + timedelta(days=30)).isoformat()
+    live = svc.retain("Refuse edits to vendored files.", MemoryType.LESSON, lesson=_lesson(expires_at=future))
+    receipt = RecallReceipt()
+    refs = [r.ref_id for r in svc.recall("edits", type=MemoryType.LESSON, receipt=receipt, touch=False)]
+    assert live in refs and expired not in refs
+    assert receipt.excluded is not None and receipt.excluded[EXCLUDED_EXPIRED] == 1
+
+
+def test_a_lesson_past_its_expires_at_is_kept_returned_by_get_and_not_listed_by_health() -> None:
+    svc = _service()
+    ref = svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson(expires_at=_past()))
+    assert svc.forget_expired() == 0
+    assert svc.get(ref, touch=False) is not None
+    assert ref not in [item.ref_id for item in svc.health().expired_present]
+
+
+def test_the_checkpoint_list_returns_no_lesson_expired_or_not() -> None:
+    svc = _service()
+    svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson(expires_at=_past()))
+    svc.retain("Another edit.", MemoryType.LESSON, lesson=_lesson())
+    assert [m for m in svc.checkpoints_newest_first() if m.type == MemoryType.LESSON] == []
+
+
+def _context_diff() -> Any:
+    path = Path(__file__).resolve().parents[2] / "eval" / "context-diff" / "diff.py"
+    spec = importlib.util.spec_from_file_location("context_diff_lessons", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_context_diff_reports_a_lesson_expired_since_the_run_as_missing() -> None:
+    diff = _context_diff()
+    svc = _service()
+    ref = svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson())
+    assert diff.MISSING not in diff.judge(svc._vector_store, svc._settings, ref, None).statuses
+    svc._vector_store.update_metadata(ref, {"lesson_expires_at": _past()})
+    assert diff.judge(svc._vector_store, svc._settings, ref, None).statuses == [diff.MISSING]
+
+
+# --- US3, SC-13 (D11): expiring a lesson through a review outcome ---
+
+
+def test_superseding_a_lesson_with_an_expired_one_hides_both() -> None:
+    svc = _service()
+    old = svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson())
+    new = svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson(expires_at=_past()), supersedes=old)
+    assert svc.recall("guardrail edits", type=MemoryType.LESSON, touch=False) == []
+    assert svc.get(old, touch=False) is not None and svc.get(new, touch=False) is not None
+
+
+def test_an_expired_lesson_can_be_superseded() -> None:
+    svc = _service()
+    expired = svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson(expires_at=_past()))
+    outcome = svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson(decision="rejected"), supersedes=expired)
+    memory = svc.get(expired, touch=False)
+    assert memory is not None and memory.superseded_by == outcome
+
+
+# --- US3, SC-9 and SC-13 (FR-010, D12): promotion ---
+
+
+def test_promoting_a_short_term_lesson_makes_one_long_term_copy() -> None:
+    svc = _service()
+    source = svc.retain(CONTENT, MemoryType.LESSON, lesson=_full_lesson())
+    copy = svc.promote(source, MemoryType.LESSON)
+    assert copy is not None and copy != source
+    original, promoted = svc.get(source, touch=False), svc.get(copy, touch=False)
+    assert original is not None and original.lesson is not None
+    assert promoted is not None and promoted.lesson is not None
+    assert promoted.tier == MemoryTier.LONG_TERM and promoted.promoted_from == source
+    assert promoted.lesson.model_dump(exclude={"created_at"}) == original.lesson.model_dump(exclude={"created_at"})
+    assert promoted.lesson.expires_at == original.lesson.expires_at  # promotion never outlives the stated expiry
+    assert promoted.lesson.created_at is not None and original.lesson.created_at is not None
+    assert promoted.lesson.created_at > original.lesson.created_at
+
+    assert svc.promote(source, MemoryType.LESSON) == copy  # a retried promotion
+    assert svc.retain(CONTENT, MemoryType.LESSON, lesson=_full_lesson()) == copy  # re-recorded after promotion
+    assert svc.promote(copy, MemoryType.LESSON) == copy  # already long-term: unchanged
+    assert svc._vector_store.count() == 2
+
+
+def test_promotion_across_the_lesson_type_is_refused() -> None:
+    svc = _service()
+    lesson = svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson())
+    episode = svc.retain("The build was slow.", MemoryType.EPISODE)
+    with pytest.raises(ValueError, match="promoted only to lesson"):
+        svc.promote(lesson, MemoryType.CONVENTION)
+    with pytest.raises(ValueError, match="promoted only to lesson"):
+        svc.promote(episode, MemoryType.LESSON)
+    assert svc._vector_store.count() == 2
