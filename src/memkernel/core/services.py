@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from memkernel.core import collapse as chains
+from memkernel.core.lessons import LESSON_IDENTITY_KEY, lesson_identity, lesson_to_metadata, parse_lesson
 from memkernel.core.models import (
     ASK_MODES,
     CAPTURE_ANSWER_CANDIDATES,
@@ -80,6 +81,7 @@ from memkernel.core.models import (
     Caller,
     HealthItem,
     HealthReport,
+    Lesson,
     Memory,
     MemoryTier,
     MemoryType,
@@ -148,6 +150,7 @@ class _ExtraMeta:
     document_id: str | None = None
     run_id: str = ""  # memkernel-0-15-harness-foundations A2: new records only
     scope: str = SCOPE_PROJECT  # memkernel-0-15-harness-foundations B6: stored only when not project
+    lesson_metadata: dict[str, str | float] = field(default_factory=dict)  # a new lesson record's keys only
 
 
 def _is_owner_answer(memory: Memory) -> bool:
@@ -378,6 +381,7 @@ class MemoryService:
         scope: str | None = None,
         caller: Caller | None = None,
         suggestions: list[SupersedeSuggestion] | None = None,
+        lesson: dict[str, Any] | None = None,
     ) -> str:
         """Store content and return its ref_id.
 
@@ -422,10 +426,19 @@ class MemoryService:
         ``suggestions`` (memkernel-0-17 FR-001, D1), when given, is filled with live records the new one could
         supersede: for a new ``decision``, ``convention``, ``fact`` or ``procedure`` record only, never on a dedup hit
         or when ``supersedes`` is passed. Nothing is superseded because of them (D4).
+
+        ``lesson`` (memkernel-0-19-experience-library D3) holds a Harness² lesson's fields, and goes with
+        ``type=lesson`` only: one without the other, or a lesson that breaks a rule of ``core.lessons.parse_lesson``
+        (D10), raises ``ValueError`` and writes nothing. The content is the proposed edit. A lesson dedups only into a
+        live lesson with the same identity (FR-010): content, fields, scope and ``supersedes`` target. An expired lesson
+        still counts as live for dedup: ``expires_at`` only hides a lesson from recall.
         """
         reserved = [tag for tag in tags or [] if tag.startswith(IMPORT_ONLY_TAGS)]
         if reserved:
             raise ValueError(f"tags {reserved} are reserved for the wiki import ({', '.join(IMPORT_ONLY_TAGS)})")
+        if (type == MemoryType.LESSON) != (lesson is not None):
+            raise ValueError("type='lesson' and the lesson argument go together: pass both or neither")
+        parsed = parse_lesson(lesson) if lesson is not None else None
         who = self._caller(caller)
         record_scope = (
             who.resolve(scope) if scope is not None else (who.effective_scope if checkpoint else SCOPE_PROJECT)
@@ -438,6 +451,8 @@ class MemoryService:
             run_id=check_id("run_id", run_id) or self._settings.run_id,
             scope=record_scope,
         )
+        if parsed is not None:
+            return self._retain_lesson(content, parsed, session_id, checkpoint, source, extra)
         if type == MemoryType.DOCUMENT and self._document_store is not None:
             return self._retain_document(content, session_id, checkpoint, source, extra)
         if type == MemoryType.CODE:
@@ -847,6 +862,36 @@ class MemoryService:
         where = {"$and": [{"document_id": document_id}, {DOCUMENT_PART_KEY: False}]}
         return self._vector_store.list_all(where)
 
+    def _retain_lesson(
+        self,
+        content: str,
+        lesson: Lesson,
+        session_id: str | None,
+        checkpoint: bool,
+        source: str,
+        extra: _ExtraMeta,
+    ) -> str:
+        """Store a lesson (memkernel-0-19-experience-library FR-010): no content dedup; a live lesson with the same
+        identity is refreshed as any dedup hit is, so its ``created_at`` stands; otherwise a new record, stamped."""
+        content_hash = compute_content_hash(content, HASH_SCHEME_CANONICAL)
+        identity = lesson_identity(content_hash, lesson, extra.scope, extra.supersedes)
+        existing = self._lesson_dedup_hit(identity)
+        if existing is not None:
+            resolved_session = session_id or self._settings.default_session_id
+            self._refresh_existing(existing, resolved_session, checkpoint, extra)
+            return existing.ref_id
+        stamped = lesson.model_copy(update={"created_at": datetime.now(UTC)})
+        extra = replace(extra, lesson_metadata=lesson_to_metadata(stamped, identity))
+        return self._retain_single(content, MemoryType.LESSON, session_id, checkpoint, source, extra, dedup=False)
+
+    def _lesson_dedup_hit(self, identity: str) -> Memory | None:
+        """The live lesson with ``identity``, long-term first (FR-010). An expired lesson is live: ``expires_at`` only
+        hides a lesson from recall (the owner, 2026-11-29)."""
+        where = {"$and": [{"type": MemoryType.LESSON.value}, {LESSON_IDENTITY_KEY: identity}]}
+        live = [m for m in self._vector_store.list_all(where, include_content=False) if not m.retired()]
+        live.sort(key=lambda m: m.tier != MemoryTier.LONG_TERM)
+        return live[0] if live else None
+
     def _retain_single(
         self,
         content: str,
@@ -991,6 +1036,7 @@ class MemoryService:
         if extra.document_id:
             metadata["document_id"] = extra.document_id
             metadata[DOCUMENT_PART_KEY] = False  # a summary record, not a body/chunk part
+        metadata.update(extra.lesson_metadata)
         if type == MemoryType.DECISION and source:
             source_hash = self._source_file_hash(source, CONTENT_HASH_SCHEME)
             if source_hash is not None:
