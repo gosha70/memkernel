@@ -1,0 +1,347 @@
+# Copyright (c) 2026 EGOGE
+# SPDX-License-Identifier: Apache-2.0
+"""Harness² lessons (memkernel-0-19-experience-library): the record, its rules and its identity (plan US2)."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING, Any
+
+import chromadb
+import pytest
+
+from memkernel.config import MemKernelSettings
+from memkernel.core.lessons import (
+    LESSON_CONFIDENCE_KEY,
+    LESSON_CREATED_AT_KEY,
+    LESSON_EVIDENCE_KEY,
+    LESSON_EXPIRES_AT_KEY,
+    LESSON_IDENTITY_KEY,
+    lesson_from_metadata,
+    parse_lesson,
+    parse_lesson_filter,
+)
+from memkernel.core.models import Caller, LessonFilter, MemoryType
+from memkernel.factory import build_service
+from tests.conftest import MockEmbedding
+
+if TYPE_CHECKING:
+    from memkernel.core.services import MemoryService
+
+pytestmark = pytest.mark.unit
+
+CONTENT = "Add a guardrail that refuses edits to generated files."
+
+
+def _service() -> MemoryService:
+    settings = MemKernelSettings(project_id=f"lessons-{uuid.uuid4().hex[:8]}", chroma_persist_path="")
+    return build_service(settings, embedding=MockEmbedding(), chroma_client=chromadb.EphemeralClient())
+
+
+def _lesson(**overrides: Any) -> dict[str, Any]:
+    fields: dict[str, Any] = {
+        "component": "guardrail",
+        "decision": "accepted",
+        "applicability": "general",
+        "schema_version": "1",
+    }
+    fields.update(overrides)
+    return fields
+
+
+def _full_lesson() -> dict[str, Any]:
+    return _lesson(
+        task_type="refactor",
+        repo="gosha70/memkernel",
+        applicability="repo",
+        confidence=0.85,
+        expires_at="2027-03-01T12:00:00+02:00",
+        task_ref="task-42",
+        evidence=["trace:run-7/step-3", "contrast:report-12"],
+        evidence_schemas={"haa-trace": "2", "contrast-report": "1"},
+        reviewed_by="a reviewer",
+    )
+
+
+# --- SC-1: the record and its defaults ---
+
+
+def test_a_lesson_with_every_field_reads_back_with_the_same_values() -> None:
+    svc = _service()
+    before = datetime.now(UTC)
+    ref = svc.retain(CONTENT, MemoryType.LESSON, lesson=_full_lesson())
+    memory = svc.get(ref, touch=False)
+    assert memory is not None and memory.lesson is not None
+    lesson = memory.lesson
+    assert memory.content == CONTENT
+    assert memory.type == MemoryType.LESSON
+    assert lesson.component == "guardrail"
+    assert lesson.task_type == "refactor"
+    assert lesson.repo == "gosha70/memkernel"
+    assert lesson.decision == "accepted"
+    assert lesson.applicability == "repo"
+    assert lesson.confidence == 0.85
+    assert lesson.expires_at == datetime(2027, 3, 1, 10, 0, tzinfo=UTC)
+    assert lesson.task_ref == "task-42"
+    assert lesson.evidence == ["trace:run-7/step-3", "contrast:report-12"]
+    assert lesson.evidence_schemas == {"haa-trace": "2", "contrast-report": "1"}
+    assert lesson.schema_version == "1"
+    assert lesson.reviewed_by == "a reviewer"
+    assert lesson.created_at is not None and lesson.created_at >= before
+
+
+def test_created_at_is_set_once_and_a_retry_does_not_change_it() -> None:
+    svc = _service()
+    ref = svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson())
+    first = svc.get(ref, touch=False)
+    assert first is not None and first.lesson is not None
+    assert svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson()) == ref
+    again = svc.get(ref, touch=False)
+    assert again is not None and again.lesson is not None
+    assert again.lesson.created_at == first.lesson.created_at
+    assert again.timestamp >= first.timestamp  # the retry refreshes the record as any dedup hit does
+
+
+def test_a_lesson_record_without_lesson_keys_loads_with_defaults() -> None:
+    lesson = lesson_from_metadata({"type": "lesson"})
+    assert lesson.component == lesson.repo == lesson.task_type == lesson.task_ref == lesson.reviewed_by == ""
+    assert lesson.confidence is None and lesson.expires_at is None and lesson.created_at is None
+    assert lesson.evidence == [] and lesson.evidence_schemas == {}
+
+
+def test_a_damaged_evidence_value_loads_empty() -> None:
+    assert lesson_from_metadata({LESSON_EVIDENCE_KEY: "not json"}).evidence == []
+    assert lesson_from_metadata({LESSON_EVIDENCE_KEY: '{"a": "b"}'}).evidence == []
+
+
+@pytest.mark.parametrize(
+    "meta",
+    [
+        {LESSON_CONFIDENCE_KEY: "abc"},
+        {LESSON_CONFIDENCE_KEY: "nan"},
+        {LESSON_EXPIRES_AT_KEY: "not-a-date"},
+        {LESSON_CREATED_AT_KEY: "yesterday"},
+    ],
+)
+def test_a_damaged_scalar_loads_as_none(meta: dict[str, Any]) -> None:
+    lesson = lesson_from_metadata(meta)
+    assert lesson.confidence is None and lesson.expires_at is None and lesson.created_at is None
+
+
+def test_a_stored_time_without_a_time_zone_is_read_as_utc() -> None:
+    lesson = lesson_from_metadata({LESSON_EXPIRES_AT_KEY: "2027-01-01T00:00:00"})
+    assert lesson.expires_at == datetime(2027, 1, 1, tzinfo=UTC)
+
+
+def test_records_that_are_not_lessons_carry_no_lesson_and_no_lesson_keys() -> None:
+    svc = _service()
+    ref = svc.retain("We use PostgreSQL.", MemoryType.DECISION)
+    memory = svc.get(ref, touch=False)
+    assert memory is not None and memory.lesson is None
+    raw = svc._vector_store._collection.get(ids=[ref], include=["metadatas"])["metadatas"]  # type: ignore[attr-defined]
+    assert raw is not None and not [key for key in raw[0] if key.startswith("lesson_")]
+
+
+def test_an_absent_confidence_writes_no_key() -> None:
+    svc = _service()
+    ref = svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson())
+    raw = svc._vector_store._collection.get(ids=[ref], include=["metadatas"])["metadatas"]  # type: ignore[attr-defined]
+    assert raw is not None and LESSON_CONFIDENCE_KEY not in raw[0] and LESSON_IDENTITY_KEY in raw[0]
+
+
+# --- SC-6: evidence comes back byte for byte ---
+
+
+@pytest.mark.parametrize(
+    "evidence",
+    [
+        ["a,b", "c,,d", ","],
+        ['say "hi"', "it's", "\\back\\slash"],
+        ["ünïcödé", "日本語", "emoji 🚀"],
+        ["x" * 5000],
+        [],
+        ["", " leading and trailing "],
+    ],
+)
+def test_evidence_and_schema_versions_come_back_byte_for_byte(evidence: list[str]) -> None:
+    svc = _service()
+    schemas = {"trace, v": '"2"', "ü": ""}
+    ref = svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson(evidence=evidence, evidence_schemas=schemas))
+    memory = svc.get(ref, touch=False)
+    assert memory is not None and memory.lesson is not None
+    assert memory.lesson.evidence == evidence
+    assert memory.lesson.evidence_schemas == schemas
+
+
+# --- SC-11 (FR-001): expires_at in UTC ---
+
+
+def test_expires_at_with_an_offset_is_stored_in_utc() -> None:
+    lesson = parse_lesson(_lesson(expires_at="2027-01-01T00:30:00-05:00"))
+    assert lesson.expires_at == datetime(2027, 1, 1, 5, 30, tzinfo=UTC)
+    assert parse_lesson(_lesson(expires_at="2027-01-01T00:00:00Z")).expires_at == datetime(2027, 1, 1, tzinfo=UTC)
+
+
+def test_expires_at_in_the_past_is_accepted() -> None:
+    past = (datetime.now(UTC) - timedelta(days=1)).isoformat()
+    assert parse_lesson(_lesson(expires_at=past)).expires_at is not None
+
+
+# --- SC-13 (D10): each rule refuses the lesson and writes nothing ---
+
+
+@pytest.mark.parametrize(
+    ("lesson", "message"),
+    [
+        ("not an object", "must be an object"),
+        (_lesson(scope="general"), "unknown keys"),
+        (_lesson(created_at="2026-01-01T00:00:00Z"), "created_at is set by memkernel"),
+        ({k: v for k, v in _lesson().items() if k != "decision"}, "decision is required"),
+        (_lesson(decision="approved"), "is not one of"),
+        ({k: v for k, v in _lesson().items() if k != "component"}, "component is required"),
+        (_lesson(component="  "), "component is required"),
+        (_lesson(component=3), "must be a string"),
+        ({k: v for k, v in _lesson().items() if k != "applicability"}, "applicability is required"),
+        (_lesson(applicability="global"), "is not one of"),
+        (_lesson(applicability="repo"), "repo is required"),
+        ({k: v for k, v in _lesson().items() if k != "schema_version"}, "schema_version is required"),
+        (_lesson(schema_version="2"), "is not one of"),
+        (_lesson(schema_version=1), "must be a string"),
+        (_lesson(confidence=1.5), "in [0, 1]"),
+        (_lesson(confidence=-0.1), "in [0, 1]"),
+        (_lesson(confidence=True), "in [0, 1]"),
+        (_lesson(confidence="0.5"), "in [0, 1]"),
+        (_lesson(confidence=float("nan")), "in [0, 1]"),
+        (_lesson(confidence=float("inf")), "in [0, 1]"),
+        (_lesson(expires_at="2027-01-01T00:00:00"), "no time zone"),
+        (_lesson(expires_at="next week"), "not an ISO 8601 time"),
+        (_lesson(expires_at=1767225600), "must be an ISO 8601 string"),
+        (_lesson(evidence="trace:1"), "evidence must be a list of strings"),
+        (_lesson(evidence=["ok", 2]), "evidence must be a list of strings"),
+        (_lesson(evidence_schemas=["haa"]), "evidence_schemas must be an object"),
+        (_lesson(evidence_schemas={"haa": 2}), "evidence_schemas must be an object"),
+        (_lesson(task_ref=7), "must be a string"),
+        (_lesson(reviewed_by=None), "must be a string"),
+    ],
+)
+def test_each_rule_refuses_the_lesson_and_writes_nothing(lesson: Any, message: str) -> None:
+    svc = _service()
+    with pytest.raises(ValueError, match=message.replace("[", r"\[").replace("]", r"\]")):
+        svc.retain(CONTENT, MemoryType.LESSON, lesson=lesson)
+    assert svc._vector_store.count() == 0
+
+
+def test_confidence_bounds_are_inclusive() -> None:
+    assert parse_lesson(_lesson(confidence=0)).confidence == 0.0
+    assert parse_lesson(_lesson(confidence=1)).confidence == 1.0
+
+
+def test_type_lesson_and_the_lesson_argument_go_together() -> None:
+    svc = _service()
+    with pytest.raises(ValueError, match="go together"):
+        svc.retain(CONTENT, MemoryType.LESSON)
+    with pytest.raises(ValueError, match="go together"):
+        svc.retain(CONTENT, MemoryType.FACT, lesson=_lesson())
+    assert svc._vector_store.count() == 0
+
+
+@pytest.mark.parametrize(
+    ("lesson_filter", "message"),
+    [
+        ("component", "must be an object"),
+        ({"confidence": 0.5}, "unknown keys"),
+        ({"decision": "approved"}, "is not one of"),
+        ({"applicability": "global"}, "is not one of"),
+        ({"min_confidence": 2}, "in [0, 1]"),
+        ({"repo": 5}, "must be a string"),
+    ],
+)
+def test_each_filter_rule_refuses_the_filter(lesson_filter: Any, message: str) -> None:
+    with pytest.raises(ValueError, match=message.replace("[", r"\[").replace("]", r"\]")):
+        parse_lesson_filter(lesson_filter)
+
+
+def test_a_filter_keeps_the_fields_it_was_given() -> None:
+    assert parse_lesson_filter({}) == LessonFilter()
+    assert parse_lesson_filter(
+        {"component": "memory", "repo": "r", "decision": "rejected", "applicability": "repo", "min_confidence": 0.8}
+    ) == LessonFilter(component="memory", repo="r", decision="rejected", applicability="repo", min_confidence=0.8)
+
+
+# --- SC-9 (FR-010): identity ---
+
+
+def test_retaining_the_same_lesson_twice_returns_one_record() -> None:
+    svc = _service()
+    ref = svc.retain(CONTENT, MemoryType.LESSON, lesson=_full_lesson())
+    reordered = dict(reversed(list(_full_lesson().items())))
+    assert svc.retain(CONTENT, MemoryType.LESSON, lesson=reordered) == ref
+    assert svc.retain(CONTENT + "\n", MemoryType.LESSON, lesson=_full_lesson()) == ref  # the canonical content hash
+    assert svc._vector_store.count() == 1
+
+
+def test_an_equal_expires_at_in_another_offset_is_the_same_lesson() -> None:
+    svc = _service()
+    ref = svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson(expires_at="2027-01-01T05:00:00+05:00"))
+    assert svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson(expires_at="2027-01-01T00:00:00Z")) == ref
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"repo": "other/repo"},
+        {"decision": "rejected"},
+        {"confidence": 0.5},
+        {"evidence": ["trace:other"]},
+        {"evidence": ["contrast:report-12", "trace:run-7/step-3"]},  # lists are compared in order
+        {"evidence_schemas": {"haa-trace": "3"}},
+        {"task_ref": "task-43"},
+        {"task_type": "bugfix"},
+        {"reviewed_by": "another reviewer"},
+        {"component": "memory"},
+        {"applicability": "domain"},
+        {"expires_at": "2028-01-01T00:00:00Z"},
+    ],
+)
+def test_any_difference_in_the_fields_makes_a_new_record(change: dict[str, Any]) -> None:
+    svc = _service()
+    ref = svc.retain(CONTENT, MemoryType.LESSON, lesson=_full_lesson())
+    assert svc.retain(CONTENT, MemoryType.LESSON, lesson={**_full_lesson(), **change}) != ref
+    assert svc._vector_store.count() == 2
+
+
+def test_the_same_lesson_in_another_scope_or_with_other_content_is_a_new_record() -> None:
+    svc = _service()
+    caller = Caller(agent_id="editor")
+    ref = svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson(), caller=caller)
+    assert svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson(), scope="agent", caller=caller) != ref
+    assert svc.retain(CONTENT + " Always.", MemoryType.LESSON, lesson=_lesson(), caller=caller) != ref
+    assert svc._vector_store.count() == 3
+
+
+def test_a_lesson_and_another_type_with_the_same_text_never_dedup_into_each_other() -> None:
+    svc = _service()
+    fact = svc.retain(CONTENT, MemoryType.FACT)
+    lesson = svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson())
+    assert lesson != fact
+    assert svc.retain(CONTENT, MemoryType.FACT) == fact
+
+
+def test_a_lesson_naming_the_one_it_supersedes_is_a_new_record_and_the_old_one_is_superseded() -> None:
+    svc = _service()
+    old = svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson())
+    outcome = svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson(), supersedes=old)
+    assert outcome != old
+    retired = svc.get(old, touch=False)
+    assert retired is not None and retired.superseded_by == outcome
+    assert svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson(), supersedes=old) == outcome  # a retried outcome
+    # The superseded lesson is no longer live, so recording it again writes a new record.
+    assert svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson()) not in {old, outcome}
+
+
+def test_a_retry_of_an_expired_lesson_dedups_into_it() -> None:
+    svc = _service()
+    past = _lesson(expires_at=(datetime.now(UTC) - timedelta(days=1)).isoformat())
+    ref = svc.retain(CONTENT, MemoryType.LESSON, lesson=past)
+    assert svc.retain(CONTENT, MemoryType.LESSON, lesson=past) == ref
