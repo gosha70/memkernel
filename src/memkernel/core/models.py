@@ -12,8 +12,9 @@ Memory is organised in three tiers (see docs/architecture/memory-tiers.md):
                    facts, procedures, code understanding. Never expires; curated
                    through consolidation and (optionally) an LLM wiki.
 
-Each :class:`MemoryType` belongs to exactly one tier (``TYPE_TIER``), so callers
-only choose a type; the tier, default importance and decay policy follow.
+A :class:`MemoryType` is written in one tier (``TYPE_TIER``), so callers only choose a type; the tier, default
+importance and decay policy follow. ``lesson`` is the one type written in either of two tiers, by its decision
+(memkernel-0-19-experience-library D9); a record's stored tier drives its retention and decay.
 """
 
 from __future__ import annotations
