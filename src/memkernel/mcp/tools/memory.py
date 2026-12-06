@@ -64,12 +64,19 @@ def register_memory_tools(server: MCPServer[Any]) -> None:
         agent_id: str | None = None,
         task_id: str | None = None,
         scope: str | None = None,
+        lesson: dict[str, Any] | None = None,
         ctx: Context[Any, Any] | None = None,
     ) -> str:
         """Store a memory. Returns ref_id. Idempotent for identical content+type within a scope.
 
         type: decision | convention | fact | code | procedure | document (long-term),
-              episode | observation (short-term), task (working memory).
+              episode | observation (short-term), task (working memory), lesson (a Harness² lesson).
+        lesson: required with type=lesson and refused otherwise; the content is the proposed edit. An object with
+        component, decision (accepted | rejected | deferred), applicability (general | domain | repo) and
+        schema_version ("1"), all required; repo (required when applicability is repo); and optional task_type,
+        task_ref, confidence (0..1), expires_at (ISO 8601 with a time zone), evidence (a list of strings),
+        evidence_schemas (an object of strings) and reviewed_by. Unknown keys and created_at are refused.
+        Retaining the same lesson again returns the same ref_id.
         document: a large artefact (spec, transcript, file) — the body is stored and
         chunk-indexed, get() returns a summary, ask(ref_id, question) reads the body.
         importance: 0..1, defaults per type. supersedes: ref_id this memory replaces.
@@ -99,6 +106,7 @@ def register_memory_tools(server: MCPServer[Any]) -> None:
             scope=scope,
             caller=Caller(ids.agent_id, ids.task_id),
             suggestions=suggestions,
+            lesson=lesson,
         )
         return json.dumps({"ref_id": ref_id, "supersede_suggestions": [s.model_dump(mode="json") for s in suggestions]})
 
@@ -194,7 +202,9 @@ def register_memory_tools(server: MCPServer[Any]) -> None:
         memory = svc.get(ref_id, caller=_caller(svc, agent_id, task_id))
         if memory is None:
             return json.dumps({"error": "not_found", "ref_id": ref_id})
-        return json.dumps(memory.model_dump(mode="json", exclude={"chunk_refs"}))
+        # A memory that is not a lesson has no `lesson` key, as before lessons existed (plan US4)
+        exclude = {"chunk_refs"} if memory.lesson is not None else {"chunk_refs", "lesson"}
+        return json.dumps(memory.model_dump(mode="json", exclude=exclude))
 
     @server.tool()
     @reported_errors
@@ -229,6 +239,7 @@ def register_memory_tools(server: MCPServer[Any]) -> None:
         """Promote a short-term/working memory into a long-term type (decision, convention,
         fact, code, procedure). Pass the distilled `content`; defaults to the original text.
         Returns the new ref_id; the source memory is kept and linked via promoted_from.
+        A lesson is promoted only to lesson (a long-term copy with the same fields); no other type to lesson.
         The new memory keeps the source's scope; scope="project" shares it with every caller.
         agent_id, task_id: the caller (default: MEMKERNEL_AGENT_ID, MEMKERNEL_TASK_ID); another agent's or
         task's memory is not found.

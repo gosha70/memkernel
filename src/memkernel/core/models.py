@@ -12,8 +12,9 @@ Memory is organised in three tiers (see docs/architecture/memory-tiers.md):
                    facts, procedures, code understanding. Never expires; curated
                    through consolidation and (optionally) an LLM wiki.
 
-Each :class:`MemoryType` belongs to exactly one tier (``TYPE_TIER``), so callers
-only choose a type; the tier, default importance and decay policy follow.
+A :class:`MemoryType` is written in one tier (``TYPE_TIER``), so callers only choose a type; the tier, default
+importance and decay policy follow. ``lesson`` is the one type written in either of two tiers, by its decision
+(memkernel-0-19-experience-library D9); a record's stored tier drives its retention and decay.
 """
 
 from __future__ import annotations
@@ -51,6 +52,8 @@ class MemoryType(StrEnum):
     OBSERVATION = "observation"
     # Working memory
     TASK = "task"
+    # A Harness² lesson (memkernel-0-19-experience-library): written short-term or long-term, by its decision (D9)
+    LESSON = "lesson"
 
 
 TYPE_TIER: dict[MemoryType, MemoryTier] = {
@@ -63,6 +66,7 @@ TYPE_TIER: dict[MemoryType, MemoryTier] = {
     MemoryType.EPISODE: MemoryTier.SHORT_TERM,
     MemoryType.OBSERVATION: MemoryTier.SHORT_TERM,
     MemoryType.TASK: MemoryTier.WORKING,
+    MemoryType.LESSON: MemoryTier.SHORT_TERM,  # an accepted lesson's tier; D9 decides the others'
 }
 
 # Default importance (0..1) when the caller does not supply one.
@@ -73,6 +77,7 @@ DEFAULT_IMPORTANCE: dict[MemoryType, float] = {
     MemoryType.CONVENTION: 0.9,
     MemoryType.PROCEDURE: 0.8,
     MemoryType.FACT: 0.7,
+    MemoryType.LESSON: 0.7,
     MemoryType.CODE: 0.6,
     MemoryType.DOCUMENT: 0.6,
     MemoryType.TASK: 0.5,
@@ -234,6 +239,40 @@ HEALTH_CATEGORIES: tuple[str, ...] = (
 )
 
 
+class Lesson(BaseModel):
+    """A Harness² lesson's fields (memkernel-0-19-experience-library FR-001): schema only.
+
+    ``core.lessons.parse_lesson`` checks a caller's object (D10); every field loads with a default from a store, so an
+    absent text field is empty, an absent confidence or expiry None and an absent list or map empty. ``expires_at``
+    and ``created_at`` are UTC; ``created_at`` is memkernel's, set when the record is first written.
+    """
+
+    component: str = ""
+    task_type: str = ""
+    repo: str = ""
+    decision: str = ""
+    applicability: str = ""
+    confidence: float | None = None
+    expires_at: datetime | None = None
+    task_ref: str = ""
+    evidence: list[str] = []
+    evidence_schemas: dict[str, str] = {}
+    schema_version: str = ""
+    reviewed_by: str = ""
+    created_at: datetime | None = None
+
+
+class LessonFilter(BaseModel):
+    """``recall``'s ``lesson_filter`` (FR-003): each set field must match exactly; ``min_confidence`` is inclusive."""
+
+    component: str | None = None
+    task_type: str | None = None
+    repo: str | None = None
+    decision: str | None = None
+    applicability: str | None = None
+    min_confidence: float | None = None
+
+
 class Memory(BaseModel):
     """A stored unit of knowledge with full content and metadata."""
 
@@ -273,6 +312,7 @@ class Memory(BaseModel):
     run_id: str = ""  # memkernel-0-15-harness-foundations A2: the run that created the record
     scope: str = SCOPE_PROJECT  # memkernel-0-15-harness-foundations B6: absent in older stores, so project
     hash_scheme: str = HASH_SCHEME_RAW  # memkernel-0-17 D6: absent in older stores, so raw
+    lesson: Lesson | None = None  # memkernel-0-19-experience-library FR-001: set only on a `lesson` record
 
     def retired(self) -> bool:
         """True for history: superseded by another record or withdrawn (memkernel-0-7 FR-002)."""

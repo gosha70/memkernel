@@ -12,18 +12,18 @@ Two build PRs (P6): PR 1 is US1; PR 2 is US2–US6, after PR 1 merges.
 - [x] `docs/architecture/memory-tiers.md` and ADR-007 (D9)
 
 ## US2: the record (PR 2)
-- [ ] `core/lessons.py`: constants, `parse_lesson` and `parse_lesson_filter` with every D10 rule, `reviewed_by` (FR-001,
+- [x] `core/lessons.py`: constants, `parse_lesson` and `parse_lesson_filter` with every D10 rule, `reviewed_by` (FR-001,
   D10, P4; SC-13)
-- [ ] `MemoryType.LESSON`, `Lesson`, `LessonFilter`, `Memory.lesson`; the `lesson_` storage keys, load and save
+- [x] `MemoryType.LESSON`, `Lesson`, `LessonFilter`, `Memory.lesson`; the `lesson_` storage keys, load and save
   (FR-001, D7; SC-1, SC-6)
-- [ ] `retain`'s `lesson` argument (service and MCP) and the identity dedup (FR-002, FR-010, D3; SC-9)
+- [x] `retain`'s `lesson` argument (service and MCP) and the identity dedup (FR-002, FR-010, D3; SC-9)
 
 ## US3: lesson tiers, expiry and promotion (PR 2)
-- [ ] The tier a lesson is written in; "live" for dedup and superseding counts an expired lesson (D9, D5; SC-9,
+- [x] The tier a lesson is written in; "live" for dedup and superseding counts an expired lesson (D9, D5; SC-9,
   SC-12)
-- [ ] `lesson_past_expiry` and `hidden_as_expired` in `_filter_live` and the context diff; the purge, health and
+- [x] `lesson_past_expiry` and `hidden_as_expired` in `_filter_live` and the context diff; the purge, health and
   checkpoints unchanged; `get` returns an expired lesson (D5; SC-5)
-- [ ] `promote` for lessons: long-term lookup, copied fields, D12's type rule (FR-010, D12; SC-9, SC-13)
+- [x] `promote` for lessons: long-term lookup, copied fields, D12's type rule (FR-010, D12; SC-9, SC-13)
 
 ## US4: retrieval and visibility (PR 2)
 - [ ] `lesson_filter` as a store filter; `$gte` and `$ne` in `_metadata_matches`; `ArtifactRef.lesson`, omitted when

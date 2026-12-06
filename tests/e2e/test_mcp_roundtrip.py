@@ -622,3 +622,40 @@ async def test_wiki_import_reports_ambiguous_pages_and_adopts_on_request(tmp_pat
             assert second["imported"] == [rel] and "ambiguous" not in second
     finally:
         sync.gate_available = real
+
+
+@pytest.mark.e2e
+async def test_a_lesson_through_mcp_retain_and_get() -> None:
+    """memkernel-0-19-experience-library D3: a lesson is a memory of type lesson with one ``lesson`` object; a memory
+    that is not a lesson has no ``lesson`` key in ``get``, as before."""
+    server = create_server(settings=_test_settings(), embedding=MockEmbedding(dimension=384))
+    lesson = {
+        "component": "guardrail",
+        "decision": "rejected",
+        "applicability": "general",
+        "schema_version": "1",
+        "confidence": 0.4,
+        "evidence": ["trace:run-1, step 2"],
+        "evidence_schemas": {"haa-trace": "2"},
+    }
+    async with Client(server) as client:
+        args = {"content": "Block writes to vendor/.", "type": "lesson", "lesson": lesson}
+        ref_id = json.loads(_text(await client.call_tool("retain", arguments=args)))["ref_id"]
+        again = json.loads(_text(await client.call_tool("retain", arguments=args)))["ref_id"]
+        assert again == ref_id
+
+        got = json.loads(_text(await client.call_tool("get", arguments={"ref_id": ref_id})))
+        assert got["type"] == "lesson"
+        assert {k: got["lesson"][k] for k in lesson} == lesson
+        assert got["lesson"]["created_at"]
+
+        refused = await client.call_tool("retain", arguments={"content": "x", "type": "lesson"})
+        assert refused.is_error and "go together" in _text(refused)
+        bad = await client.call_tool(
+            "retain", arguments={**args, "lesson": {**lesson, "decision": "approved"}, "content": "y"}
+        )
+        assert bad.is_error and "is not one of" in _text(bad)
+
+        fact = json.loads(_text(await client.call_tool("retain", arguments={"content": "z", "type": "fact"})))
+        got_fact = json.loads(_text(await client.call_tool("get", arguments={"ref_id": fact["ref_id"]})))
+        assert "lesson" not in got_fact
