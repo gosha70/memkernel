@@ -675,15 +675,35 @@ def test_a_plain_recall_returns_no_lesson_and_counts_none() -> None:
     assert receipt.excluded is not None and not any(receipt.excluded.values())
 
 
-def test_no_hook_block_shows_a_lesson() -> None:
+HOOK_PATHS = ("startup", "compact", "resume", "post-compact", "pre-compact", "session-end")
+SHOWS_MEMORIES = ("startup", "compact", "post-compact")  # the blocks that list long-term memories
+
+
+def _run_hook(lifecycle: MemoryLifecycle, path: str) -> str:
+    if path == "post-compact":
+        return lifecycle.on_post_compact()
+    if path == "pre-compact":
+        return lifecycle.on_pre_compact("Compacting: the user store migration is half done.")
+    if path == "session-end":
+        return lifecycle.on_session_end("Ending: the user store migration is half done.")
+    return lifecycle.on_session_start(path)
+
+
+@pytest.mark.parametrize("path", HOOK_PATHS)
+def test_no_hook_block_shows_a_lesson(path: str) -> None:
+    """SC-10 on every hook path: the latest checkpoint's text, which the compact and post-compact blocks recall by,
+    is the lessons' own text, so a lesson would rank first if any block could see one."""
     svc = _service()
     source, copy = _with_promoted_lesson(svc)
-    rejected = svc.retain("Never edit vendored code.", MemoryType.LESSON, lesson=_lesson(decision="rejected"))
-    convention = svc.retain("Use ruff for linting.", MemoryType.CONVENTION)
+    rejected = svc.retain(CONTENT + " Never.", MemoryType.LESSON, lesson=_lesson(decision="rejected"))
+    convention = svc.retain(CONTENT + " (the convention)", MemoryType.CONVENTION)
+    svc.retain(CONTENT, MemoryType.EPISODE, checkpoint=True)
     lifecycle = MemoryLifecycle(svc, svc._settings)
     assert [m.ref_id for m in lifecycle._startup_context()] == [convention]
-    text = lifecycle.on_session_start("startup")
-    assert all(ref not in text for ref in (source, copy, rejected)) and CONTENT not in text
+    text = _run_hook(lifecycle, path)
+    assert all(ref not in text for ref in (source, copy, rejected)), path
+    if path in SHOWS_MEMORIES:
+        assert convention in text, path  # the block does list long-term memories, so the check above is not vacuous
 
 
 def test_consolidate_candidates_hold_no_lesson() -> None:
