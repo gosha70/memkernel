@@ -413,6 +413,9 @@ class ArtifactRef(BaseModel):
     # memkernel-0-10-decision-revalidation FR-004: a flagged decision is returned with its flag and reason.
     needs_review: bool = False
     review_reason: str = ""
+    # memkernel-0-19-experience-library FR-003: a lesson's fields, so a caller can read and order by its confidence;
+    # None for every other record, and then left out of the MCP result
+    lesson: Lesson | None = None
 
 
 class SupersedeSuggestion(BaseModel):
@@ -518,6 +521,8 @@ class SearchQuery(BaseModel):
     session_id_filter: str | None = None
     checkpoint_only: bool = False
     top_k: int = 5
+    # memkernel-0-19-experience-library FR-003, FR-011: lessons matching it only; with neither it nor a type, no lesson
+    lesson_filter: LessonFilter | None = None
 
 
 class ToolStep(BaseModel):

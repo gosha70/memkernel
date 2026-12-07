@@ -88,6 +88,7 @@ from memkernel.core.models import (
     HealthItem,
     HealthReport,
     Lesson,
+    LessonFilter,
     Memory,
     MemoryTier,
     MemoryType,
@@ -241,6 +242,8 @@ def _matches_query(memory: Memory, query: SearchQuery) -> bool:
     """True when ``memory`` satisfies the metadata filters of ``query``."""
     if query.type_filter is not None and memory.type != query.type_filter:
         return False
+    if query.lesson_filter is not None and memory.type != MemoryType.LESSON:  # a document chunk hit's summary
+        return False
     if query.tier_filter is not None and memory.tier != query.tier_filter:
         return False
     if query.session_id_filter is not None and memory.session_id != query.session_id_filter:
@@ -264,6 +267,7 @@ def _artifact_ref(memory: Memory, score: float, preview_length: int) -> Artifact
         importance=memory.importance,
         needs_review=memory.needs_review,
         review_reason=memory.review_reason,
+        lesson=memory.lesson,
     )
 
 
@@ -438,7 +442,8 @@ class MemoryService:
         ``type=lesson`` only: one without the other, or a lesson that breaks a rule of ``core.lessons.parse_lesson``
         (D10), raises ``ValueError`` and writes nothing. The content is the proposed edit. A lesson dedups only into a
         live lesson with the same identity (FR-010): content, fields, scope and ``supersedes`` target. An expired lesson
-        still counts as live for dedup: ``expires_at`` only hides a lesson from recall. A lesson is written short-term
+        still counts as live for dedup: ``expires_at`` only hides a lesson from recall. A lesson is never a checkpoint:
+        ``checkpoint=True`` with it raises ``ValueError`` (D10, amended 2026-12-06). A lesson is written short-term
         when accepted, long-term when rejected or deferred or when it supersedes a long-term lesson (D9); with
         ``promoted_from`` (``promote``) it is written long-term and dedups only into a long-term lesson.
         """
@@ -447,6 +452,8 @@ class MemoryService:
             raise ValueError(f"tags {reserved} are reserved for the wiki import ({', '.join(IMPORT_ONLY_TAGS)})")
         if (type == MemoryType.LESSON) != (lesson is not None):
             raise ValueError("type='lesson' and the lesson argument go together: pass both or neither")
+        if lesson is not None and checkpoint:
+            raise ValueError("a lesson is never a checkpoint: pass checkpoint=false with type='lesson'")
         parsed = parse_lesson(lesson) if lesson is not None else None
         who = self._caller(caller)
         record_scope = (
@@ -1121,6 +1128,7 @@ class MemoryService:
         receipt: RecallReceipt | None = None,
         caller: Caller | None = None,
         collapse: bool = True,
+        lesson_filter: LessonFilter | None = None,
     ) -> list[ArtifactRef]:
         """Search for memories matching the query.
 
@@ -1149,7 +1157,16 @@ class MemoryService:
         each hidden candidate under ``collapsed`` and lists it in ``receipt.collapsed``. ``collapse=False`` returns the
         filtered window's first ``top_k`` unselected: for a hook block, which selects from a larger pool itself, so a
         descendant it does not show never hides an ancestor it could.
+
+        Lessons (memkernel-0-19-experience-library FR-003, FR-011) are returned only for ``type=lesson`` or a
+        ``lesson_filter``, which the store applies, so a candidate it leaves out is not counted in the receipt; a
+        ``lesson_filter`` with another ``type``, or with ``order="newest"``, raises ``ValueError``. Each lesson result
+        carries its fields (``ArtifactRef.lesson``).
         """
+        if lesson_filter is not None and type not in (None, MemoryType.LESSON):
+            raise ValueError(f"lesson_filter returns lessons only; it cannot be combined with type={type.value!r}")
+        if lesson_filter is not None and order == ORDER_NEWEST:
+            raise ValueError(f"lesson_filter is for a relevance recall; order={ORDER_NEWEST!r} returns checkpoints")
         if order not in (ORDER_RELEVANCE, ORDER_NEWEST):
             raise ValueError(f"order must be {ORDER_RELEVANCE!r} or {ORDER_NEWEST!r}, got {order!r}")
         if order == ORDER_NEWEST:
@@ -1182,6 +1199,7 @@ class MemoryService:
                 session_id_filter=session_id,
                 checkpoint_only=checkpoint_only,
                 top_k=fetch_k,
+                lesson_filter=lesson_filter,
             )
             results = self._search_service.search(search_query)
             excluded = dict.fromkeys(EXCLUSION_REASONS, 0)  # the last window's, as A4 says
@@ -1693,6 +1711,7 @@ class MemoryService:
             m
             for m in all_memories
             if m.tier != MemoryTier.LONG_TERM
+            and m.type != MemoryType.LESSON  # memkernel-0-19 FR-011: lessons have their own report (lessons=True)
             and m.ref_id not in promoted_sources
             and not m.checkpoint
             and not m.retired()
@@ -1817,6 +1836,7 @@ class MemoryService:
             m
             for m in records
             if m.tier == MemoryTier.LONG_TERM
+            and m.type != MemoryType.LESSON  # memkernel-0-19 FR-011: overlap between lessons is the lesson report's
             and not m.retired()
             and not _is_document_part(m)
             and not _is_code_chunk(m, referenced)

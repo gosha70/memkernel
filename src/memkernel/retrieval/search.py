@@ -6,12 +6,14 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from memkernel.core.lessons import LESSON_KEY_PREFIX, lesson_filter_conditions, lesson_to_metadata
 from memkernel.core.models import (
     DOCUMENT_BODY_TAG,
     DOCUMENT_CHUNK_TAG,
     DOCUMENT_PART_KEY,
     ArtifactRef,
     Memory,
+    MemoryType,
     SearchResult,
 )
 from memkernel.memory.lifecycle import recency_score
@@ -86,15 +88,21 @@ class HybridSearchService:
 # ------------------------------------------------------------------
 
 
-def _build_where_filter(query: SearchQuery) -> dict[str, Any] | None:
+def _build_where_filter(query: SearchQuery) -> dict[str, Any]:
     """Construct a ChromaDB ``where`` filter dict from a SearchQuery.
 
-    Returns None when no filters are active (avoids passing an empty dict
-    to ChromaDB which would cause a validation error).
+    Every query has a type condition: its ``type_filter``, ``lesson`` with its ``lesson_filter``, or, with neither,
+    ``type != lesson`` (memkernel-0-19-experience-library FR-011). One condition is returned bare, several under
+    ``$and``.
     """
     conditions: list[dict[str, Any]] = []
-    if query.type_filter is not None:
+    if query.lesson_filter is not None:  # memkernel-0-19 FR-003: lessons that match only
+        conditions.append({"type": MemoryType.LESSON.value})
+        conditions.extend(lesson_filter_conditions(query.lesson_filter))
+    elif query.type_filter is not None:
         conditions.append({"type": query.type_filter.value})
+    else:  # FR-011: a search that asks for neither lessons nor a type returns no lesson, and counts none
+        conditions.append({"type": {"$ne": MemoryType.LESSON.value}})
     if query.tier_filter is not None:
         conditions.append({"tier": query.tier_filter.value})
     if query.session_id_filter is not None:
@@ -102,8 +110,6 @@ def _build_where_filter(query: SearchQuery) -> dict[str, Any] | None:
     if query.checkpoint_only:
         conditions.append({"checkpoint": True})
 
-    if not conditions:
-        return None
     if len(conditions) == 1:
         return conditions[0]
     return {"$and": conditions}
@@ -178,35 +184,47 @@ def rescore(
     return rescored
 
 
+def _metadata_value(memory: Memory, key: str) -> Any:
+    """``memory``'s value for the metadata ``key`` as the store holds it, or None when the store has no such key."""
+    if key == DOCUMENT_PART_KEY:
+        return DOCUMENT_BODY_TAG in memory.tags or DOCUMENT_CHUNK_TAG in memory.tags
+    if key.startswith(LESSON_KEY_PREFIX):  # a lesson's keys, exactly as written (an absent confidence has none)
+        return lesson_to_metadata(memory.lesson, "").get(key) if memory.lesson is not None else None
+    actual: Any = getattr(memory, _FIELD_MAP.get(key, key), None)
+    return actual.value if hasattr(actual, "value") else actual  # MemoryType is a StrEnum: its string value
+
+
+def _condition_holds(actual: Any, value: Any) -> bool:
+    """One condition: equality, or ``{"$gte": x}`` / ``{"$ne": x}``, as ChromaDB 1.5 evaluates it (memkernel-0-19 P3:
+    the dense and sparse searches keep the same records). A record without the key (``actual`` None) fails equality
+    and ``$gte`` and passes ``$ne``."""
+    if not isinstance(value, dict):
+        return actual is not None and bool(actual == value)
+    if len(value) != 1:
+        raise ValueError(f"unsupported metadata filter operator {sorted(value)!r}: one operator per condition")
+    ((operator, operand),) = value.items()
+    if operator == "$gte":
+        return actual is not None and bool(actual >= operand)
+    if operator == "$ne":
+        return actual is None or bool(actual != operand)
+    raise ValueError(f"unsupported metadata filter operator {operator!r}")
+
+
 def _metadata_matches(memory: Memory, where: dict[str, Any]) -> bool:
     """Check whether a Memory satisfies a ChromaDB-style where filter.
 
     Supports the subset of ChromaDB filter syntax used by this module:
       - Simple equality: {"field": value}
+      - {"field": {"$gte": value}} and {"field": {"$ne": value}}
       - $and: [cond, ...]
       - $or: [cond, ...]
-      - the ``document_part`` marker, derived from the record's tags
+      - the ``document_part`` marker, derived from the record's tags, and a lesson's ``lesson_*`` keys
     """
     if "$and" in where:
         return all(_metadata_matches(memory, cond) for cond in where["$and"])
     if "$or" in where:
         return any(_metadata_matches(memory, cond) for cond in where["$or"])
-
-    for key, value in where.items():
-        if key == DOCUMENT_PART_KEY:
-            actual: Any = DOCUMENT_BODY_TAG in memory.tags or DOCUMENT_CHUNK_TAG in memory.tags
-            if actual != value:
-                return False
-            continue
-        actual = getattr(memory, _FIELD_MAP.get(key, key), None)
-        if actual is None:
-            return False
-        # MemoryType is a StrEnum — compare via string value
-        if hasattr(actual, "value"):
-            actual = actual.value
-        if actual != value:
-            return False
-    return True
+    return all(_condition_holds(_metadata_value(memory, key), value) for key, value in where.items())
 
 
 def filter_sparse_results(
@@ -262,6 +280,7 @@ def build_artifact_refs(
                 importance=memory.importance,
                 needs_review=memory.needs_review,
                 review_reason=memory.review_reason,
+                lesson=memory.lesson,
             )
         )
     return refs

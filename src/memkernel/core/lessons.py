@@ -173,6 +173,16 @@ def parse_lesson_filter(obj: object) -> LessonFilter:
     )
 
 
+def lesson_filter_conditions(lesson_filter: LessonFilter) -> list[dict[str, Any]]:
+    """The store conditions for a ``lesson_filter`` (FR-003, P3): each set field's key equal to its value, and
+    ``min_confidence`` as ``$gte`` (inclusive), which a lesson without a confidence never passes (SC-3)."""
+    fields = lesson_filter.model_dump(exclude={FIELD_MIN_CONFIDENCE}, exclude_none=True)
+    conditions: list[dict[str, Any]] = [{_TEXT_KEYS[name]: value} for name, value in sorted(fields.items())]
+    if lesson_filter.min_confidence is not None:
+        conditions.append({LESSON_CONFIDENCE_KEY: {"$gte": lesson_filter.min_confidence}})
+    return conditions
+
+
 def _canonical_json(value: object) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 
 import pytest
 from mcp import Client
@@ -659,3 +660,38 @@ async def test_a_lesson_through_mcp_retain_and_get() -> None:
         fact = json.loads(_text(await client.call_tool("retain", arguments={"content": "z", "type": "fact"})))
         got_fact = json.loads(_text(await client.call_tool("get", arguments={"ref_id": fact["ref_id"]})))
         assert "lesson" not in got_fact
+
+
+@pytest.mark.e2e
+async def test_mcp_recall_returns_lessons_only_when_asked() -> None:
+    """memkernel-0-19-experience-library FR-003, FR-011: a plain recall returns no lesson; lesson_filter returns the
+    matching lessons, each with its fields; a result that is not a lesson has no ``lesson`` key."""
+    server = create_server(settings=_test_settings(), embedding=MockEmbedding(dimension=384))
+    base = {"decision": "accepted", "applicability": "general", "schema_version": "1"}
+    async with Client(server) as client:
+        kept: dict[str, Any] = {
+            "content": "Refuse edits to generated files.",
+            "type": "lesson",
+            "lesson": {**base, "component": "guardrail", "confidence": 0.9},
+        }
+        other: dict[str, Any] = {
+            "content": "Refuse edits to lock files.",
+            "type": "lesson",
+            "lesson": {**base, "component": "guardrail", "confidence": 0.2},
+        }
+        lesson_ref = json.loads(_text(await client.call_tool("retain", arguments=kept)))["ref_id"]
+        await client.call_tool("retain", arguments=other)
+        fact = {"content": "Refuse edits to generated files, says the README.", "type": "fact"}
+        fact_ref = json.loads(_text(await client.call_tool("retain", arguments=fact)))["ref_id"]
+
+        plain = json.loads(_text(await client.call_tool("recall", arguments={"query": "refuse edits", "top_k": 10})))
+        assert [r["ref_id"] for r in plain] == [fact_ref] and "lesson" not in plain[0]
+
+        args = {"query": "refuse edits", "lesson_filter": {"component": "guardrail", "min_confidence": 0.5}}
+        found = json.loads(_text(await client.call_tool("recall", arguments=args)))
+        assert [r["ref_id"] for r in found] == [lesson_ref] and found[0]["lesson"]["confidence"] == 0.9
+
+        bad = await client.call_tool("recall", arguments={"query": "x", "lesson_filter": {"confidence": 1}})
+        assert bad.is_error and "unknown keys" in _text(bad)
+        checkpoint = await client.call_tool("retain", arguments={**kept, "checkpoint": True})
+        assert checkpoint.is_error and "never a checkpoint" in _text(checkpoint)

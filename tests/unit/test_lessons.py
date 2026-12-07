@@ -25,8 +25,20 @@ from memkernel.core.lessons import (
     parse_lesson,
     parse_lesson_filter,
 )
-from memkernel.core.models import EXCLUDED_EXPIRED, Caller, LessonFilter, MemoryTier, MemoryType, RecallReceipt
+from memkernel.core.models import (
+    EXCLUDED_EXPIRED,
+    Caller,
+    LessonFilter,
+    MemoryTier,
+    MemoryType,
+    RecallReceipt,
+    SearchQuery,
+    SupersedeSuggestion,
+)
 from memkernel.factory import build_service
+from memkernel.lifecycle import MemoryLifecycle
+from memkernel.retrieval.search import _build_where_filter, _metadata_matches
+from memkernel.wiki.sync import WikiExporter
 from tests.conftest import MockEmbedding
 
 if TYPE_CHECKING:
@@ -501,3 +513,222 @@ def test_promotion_across_the_lesson_type_is_refused() -> None:
     with pytest.raises(ValueError, match="promoted only to lesson"):
         svc.promote(episode, MemoryType.LESSON)
     assert svc._vector_store.count() == 2
+
+
+# --- US4, SC-3 and SC-11 (FR-003): lesson_filter ---
+
+
+def _library(svc: MemoryService) -> dict[str, str]:
+    """Lessons with distinct fields, and records of other types, in one store."""
+    return {
+        "guardrail": svc.retain(
+            "Refuse edits to generated files.",
+            MemoryType.LESSON,
+            lesson=_lesson(confidence=0.9, task_type="refactor", applicability="repo", repo="org/a"),
+        ),
+        "edge": svc.retain(
+            "Refuse edits to lock files.", MemoryType.LESSON, lesson=_lesson(confidence=0.8, task_type="bugfix")
+        ),
+        "low": svc.retain("Refuse edits to docs.", MemoryType.LESSON, lesson=_lesson(confidence=0.3)),
+        "none": svc.retain("Refuse edits to tests.", MemoryType.LESSON, lesson=_lesson()),  # no confidence
+        "memory": svc.retain(
+            "Recall before editing.",
+            MemoryType.LESSON,
+            lesson=_lesson(component="memory", decision="rejected", applicability="domain", confidence=0.95),
+        ),
+        "fact": svc.retain("Refuse edits to generated files, says the README.", MemoryType.FACT),
+        "episode": svc.retain("Refused an edit to a generated file today.", MemoryType.EPISODE),
+    }
+
+
+def _recalled(svc: MemoryService, lesson_filter: dict[str, Any] | None = None, **kwargs: Any) -> set[str]:
+    parsed = parse_lesson_filter(lesson_filter) if lesson_filter is not None else None
+    return {r.ref_id for r in svc.recall("refuse edits", top_k=20, touch=False, lesson_filter=parsed, **kwargs)}
+
+
+@pytest.mark.parametrize(
+    ("lesson_filter", "expected"),
+    [
+        ({}, {"guardrail", "edge", "low", "none", "memory"}),
+        ({"component": "guardrail"}, {"guardrail", "edge", "low", "none"}),
+        ({"component": "Guardrail"}, set()),  # matched exactly, case included (D10)
+        ({"task_type": "bugfix"}, {"edge"}),
+        ({"repo": "org/a"}, {"guardrail"}),
+        ({"decision": "rejected"}, {"memory"}),
+        ({"applicability": "domain"}, {"memory"}),
+        ({"min_confidence": 0.8}, {"guardrail", "edge", "memory"}),  # equal to the minimum passes
+        ({"min_confidence": 0.0}, {"guardrail", "edge", "low", "memory"}),  # no confidence never passes
+        ({"component": "guardrail", "min_confidence": 0.85}, {"guardrail"}),
+    ],
+)
+def test_lesson_filter_returns_only_the_matching_lessons(lesson_filter: dict[str, Any], expected: set[str]) -> None:
+    svc = _service()
+    refs = _library(svc)
+    assert _recalled(svc, lesson_filter) == {refs[name] for name in expected}
+
+
+def test_each_lesson_result_carries_its_fields() -> None:
+    svc = _service()
+    refs = _library(svc)
+    results = svc.recall("refuse edits", touch=False, lesson_filter=LessonFilter(task_type="refactor"))
+    assert [r.ref_id for r in results] == [refs["guardrail"]]
+    assert results[0].lesson is not None and results[0].lesson.confidence == 0.9
+    plain = svc.recall("refuse edits", touch=False)
+    assert plain and all(r.lesson is None for r in plain)
+
+
+def test_type_lesson_alone_returns_lessons_unfiltered() -> None:
+    svc = _service()
+    refs = _library(svc)
+    assert _recalled(svc, type=MemoryType.LESSON) == {refs[n] for n in ("guardrail", "edge", "low", "none", "memory")}
+
+
+def test_lesson_filter_with_another_type_or_newest_order_is_refused() -> None:
+    svc = _service()
+    with pytest.raises(ValueError, match="lessons only"):
+        svc.recall("x", type=MemoryType.FACT, lesson_filter=LessonFilter())
+    with pytest.raises(ValueError, match="relevance recall"):
+        svc.recall("x", checkpoint_only=True, order="newest", lesson_filter=LessonFilter())
+
+
+def test_lesson_filter_returns_top_k_matches_when_other_lessons_rank_above() -> None:
+    svc = _service()
+    for i in range(12):
+        svc.retain(f"refuse edits {i}", MemoryType.LESSON, lesson=_lesson(component="script"))
+    wanted = {
+        svc.retain(f"an unrelated guardrail lesson {i}", MemoryType.LESSON, lesson=_lesson(component="subagent"))
+        for i in range(2)
+    }
+    receipt = RecallReceipt()
+    found = svc.recall(
+        "refuse edits", top_k=2, touch=False, lesson_filter=LessonFilter(component="subagent"), receipt=receipt
+    )
+    assert {r.ref_id for r in found} == wanted
+    assert receipt.excluded is not None and not any(receipt.excluded.values())  # filtered out is not excluded
+
+
+def test_dense_and_sparse_filters_keep_exactly_the_same_records() -> None:
+    """P3: the store's ``where`` and ``_metadata_matches`` (the sparse side) agree for every lesson filter and for
+    the default exclusion, on one store with lessons (one without a confidence) and other records."""
+    svc = _service()
+    _library(svc)
+    every = svc._vector_store.list_all()
+    filters: list[LessonFilter | None] = [
+        None,
+        LessonFilter(),
+        LessonFilter(component="guardrail"),
+        LessonFilter(min_confidence=0.0),
+        LessonFilter(min_confidence=0.8),
+        LessonFilter(decision="rejected", applicability="domain"),
+        LessonFilter(repo="org/a", task_type="refactor", min_confidence=0.9),
+    ]
+    for lesson_filter in filters:
+        where = _build_where_filter(SearchQuery(query_text="q", lesson_filter=lesson_filter))
+        dense = {m.ref_id for m in svc._vector_store.list_all(where)}
+        sparse = {m.ref_id for m in every if _metadata_matches(m, where)}
+        assert dense == sparse, lesson_filter
+
+
+@pytest.mark.parametrize(
+    "where",
+    [
+        {"lesson_confidence": {"$ne": 0.9}},  # ChromaDB keeps a record without the key on $ne
+        {"lesson_confidence": {"$gte": 0.0}},  # and leaves it out on $gte
+        {"lesson_confidence": 0.9},  # and on equality
+    ],
+)
+def test_an_absent_key_is_judged_as_chromadb_judges_it(where: dict[str, Any]) -> None:
+    svc = _service()
+    _library(svc)  # one lesson without a confidence, and records that are not lessons
+    every = svc._vector_store.list_all()
+    assert {m.ref_id for m in svc._vector_store.list_all(where)} == {
+        m.ref_id for m in every if _metadata_matches(m, where)
+    }
+
+
+@pytest.mark.parametrize("condition", [{"$lt": "z"}, {"$gte": "a", "$ne": "b"}])
+def test_an_unsupported_filter_operator_is_refused(condition: dict[str, str]) -> None:
+    svc = _service()
+    memory = svc.get(svc.retain("x", MemoryType.FACT), touch=False)
+    assert memory is not None
+    with pytest.raises(ValueError, match="unsupported"):
+        _metadata_matches(memory, {"type": condition})
+
+
+# --- US4, SC-10 (FR-011): lessons appear only when asked for ---
+
+
+def _with_promoted_lesson(svc: MemoryService) -> tuple[str, str]:
+    source = svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson())
+    copy = svc.promote(source, MemoryType.LESSON)
+    assert copy is not None
+    return source, copy
+
+
+def test_a_plain_recall_returns_no_lesson_and_counts_none() -> None:
+    svc = _service()
+    _with_promoted_lesson(svc)
+    svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson(decision="rejected"))
+    fact = svc.retain(CONTENT + " (a fact)", MemoryType.FACT)
+    receipt = RecallReceipt()
+    assert [r.ref_id for r in svc.recall(CONTENT, touch=False, receipt=receipt)] == [fact]
+    assert receipt.excluded is not None and not any(receipt.excluded.values())
+
+
+def test_no_hook_block_shows_a_lesson() -> None:
+    svc = _service()
+    source, copy = _with_promoted_lesson(svc)
+    rejected = svc.retain("Never edit vendored code.", MemoryType.LESSON, lesson=_lesson(decision="rejected"))
+    convention = svc.retain("Use ruff for linting.", MemoryType.CONVENTION)
+    lifecycle = MemoryLifecycle(svc, svc._settings)
+    assert [m.ref_id for m in lifecycle._startup_context()] == [convention]
+    text = lifecycle.on_session_start("startup")
+    assert all(ref not in text for ref in (source, copy, rejected)) and CONTENT not in text
+
+
+def test_consolidate_candidates_hold_no_lesson() -> None:
+    svc = _service()
+    svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson(confidence=1.0), importance=1.0)
+    episode = svc.retain("The build was slow on Monday.", MemoryType.EPISODE)
+    report = svc.consolidate(purge=False)
+    assert [c["ref_id"] for c in report["candidates"]] == [episode]
+
+
+def test_health_near_duplicates_hold_no_lesson() -> None:
+    svc = _service()
+    svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson(decision="rejected"))  # long-term, same text
+    svc.retain(CONTENT, MemoryType.DECISION)
+    assert svc.health(full=True).near_duplicates == []
+
+
+def test_wiki_export_neither_drafts_nor_counts_a_lesson(tmp_path: Path) -> None:
+    svc = _service()
+    _with_promoted_lesson(svc)
+    svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson(decision="rejected"))
+    svc.retain("Use ruff for linting.", MemoryType.CONVENTION)
+    report = WikiExporter(svc, tmp_path).export()
+    assert report.written == ["concepts/use-ruff-for-linting.md"] and report.skipped == 0
+
+
+def test_supersede_suggestions_never_name_a_lesson() -> None:
+    svc = _service()
+    svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson(decision="rejected"))
+    suggestions: list[SupersedeSuggestion] = []
+    svc.retain(CONTENT + " Always.", MemoryType.FACT, suggestions=suggestions)
+    assert suggestions == []
+
+
+# --- US4, SC-13 (D10, amended 2026-12-06): a lesson is never a checkpoint ---
+
+
+def test_a_lesson_is_never_a_checkpoint() -> None:
+    svc = _service()
+    with pytest.raises(ValueError, match="never a checkpoint"):
+        svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson(), checkpoint=True)
+    assert svc._vector_store.count() == 0
+    ref = svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson())
+    with pytest.raises(ValueError, match="never a checkpoint"):  # a retry cannot mark an existing lesson either
+        svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson(), checkpoint=True)
+    memory = svc.get(ref, touch=False)
+    assert memory is not None and not memory.checkpoint
+    assert svc.checkpoints_newest_first() == []

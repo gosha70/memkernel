@@ -276,6 +276,8 @@ class WikiExporter:
         candidates = memories if memories is not None else self._service.list_memories(tier=MemoryTier.LONG_TERM)
         # memkernel-0-15-harness-foundations B3: a wiki is shared, so only project records are drafted, whoever calls
         candidates = [m for m in candidates if m.scope == SCOPE_PROJECT]
+        # memkernel-0-19-experience-library FR-011: a lesson is never exported, and is not counted as skipped
+        candidates = [m for m in candidates if m.type != MemoryType.LESSON]
         # G3: the most important first, then the oldest, then by ref_id, so a batch is deterministic
         candidates = sorted(candidates, key=lambda m: (-m.importance, m.timestamp, m.ref_id))
         planned: list[tuple[str, WikiPage]] = []

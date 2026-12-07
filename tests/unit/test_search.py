@@ -123,10 +123,13 @@ def test_rrf_empty_lists() -> None:
 # ---------------------------------------------------------------------------
 
 
+NO_LESSONS = {"type": {"$ne": "lesson"}}  # memkernel-0-19 FR-011: a query without a type leaves lessons out
+
+
 @pytest.mark.unit
-def test_where_filter_no_conditions() -> None:
+def test_where_filter_no_conditions_leaves_lessons_out() -> None:
     q = SearchQuery(query_text="x")
-    assert _build_where_filter(q) is None
+    assert _build_where_filter(q) == NO_LESSONS
 
 
 @pytest.mark.unit
@@ -138,13 +141,13 @@ def test_where_filter_type_only() -> None:
 @pytest.mark.unit
 def test_where_filter_session_only() -> None:
     q = SearchQuery(query_text="x", session_id_filter="sess-42")
-    assert _build_where_filter(q) == {"session_id": "sess-42"}
+    assert _build_where_filter(q) == {"$and": [NO_LESSONS, {"session_id": "sess-42"}]}
 
 
 @pytest.mark.unit
 def test_where_filter_checkpoint_only_flag() -> None:
     q = SearchQuery(query_text="x", checkpoint_only=True)
-    assert _build_where_filter(q) == {"checkpoint": True}
+    assert _build_where_filter(q) == {"$and": [NO_LESSONS, {"checkpoint": True}]}
 
 
 @pytest.mark.unit

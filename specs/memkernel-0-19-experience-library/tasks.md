@@ -26,10 +26,12 @@ Two build PRs (P6): PR 1 is US1; PR 2 is US2–US6, after PR 1 merges.
 - [x] `promote` for lessons: long-term lookup, copied fields, D12's type rule (FR-010, D12; SC-9, SC-13)
 
 ## US4: retrieval and visibility (PR 2)
-- [ ] `lesson_filter` as a store filter; `$gte` and `$ne` in `_metadata_matches`; `ArtifactRef.lesson`, omitted when
+- [x] `lesson_filter` as a store filter; `$gte` and `$ne` in `_metadata_matches`; `ArtifactRef.lesson`, omitted when
   None; a test that dense and sparse search filter identically (FR-003, P3; SC-3, SC-11)
-- [ ] Lessons left out of plain recall, the hook blocks, `consolidate`'s candidates, health and `wiki_export` (FR-011;
+- [x] Lessons left out of plain recall, the hook blocks, `consolidate`'s candidates, health and `wiki_export` (FR-011;
   SC-10)
+- [x] D10 amendment (the owner, 2026-12-06): `retain` refuses `checkpoint=true` with a lesson, also on a retry;
+  spec D10 and SC-13, and the plan's caller table (SC-13)
 
 ## US5: review chains and the lesson report (PR 2)
 - [ ] FR-007's target rules and D12's `supersedes` rule, including the source marker of a promoted copy (FR-007, D12;

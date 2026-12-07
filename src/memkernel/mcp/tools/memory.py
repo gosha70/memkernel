@@ -11,6 +11,7 @@ from typing import Any
 from mcp.server.mcpserver import Context, MCPServer  # noqa: TC002 — runtime import required by MCPServer introspection
 
 from memkernel import recall_log
+from memkernel.core.lessons import parse_lesson_filter
 from memkernel.core.models import (
     DEFAULT_ASK_MODE,
     Caller,
@@ -76,7 +77,7 @@ def register_memory_tools(server: MCPServer[Any]) -> None:
         schema_version ("1"), all required; repo (required when applicability is repo); and optional task_type,
         task_ref, confidence (0..1), expires_at (ISO 8601 with a time zone), evidence (a list of strings),
         evidence_schemas (an object of strings) and reviewed_by. Unknown keys and created_at are refused.
-        Retaining the same lesson again returns the same ref_id.
+        Retaining the same lesson again returns the same ref_id. A lesson is never a checkpoint.
         document: a large artefact (spec, transcript, file) — the body is stored and
         chunk-indexed, get() returns a summary, ask(ref_id, question) reads the body.
         importance: 0..1, defaults per type. supersedes: ref_id this memory replaces.
@@ -124,10 +125,15 @@ def register_memory_tools(server: MCPServer[Any]) -> None:
         run_id: str | None = None,
         agent_id: str | None = None,
         task_id: str | None = None,
+        lesson_filter: dict[str, Any] | None = None,
         ctx: Context[Any, Any] | None = None,
     ) -> str:
         """Search memories by query. Returns ref_id + preview pairs ranked by relevance,
         recency and importance. Use get(ref_id) for full content.
+
+        Lessons are returned only for type="lesson" or a lesson_filter: an object with any of component,
+        task_type, repo, decision, applicability (each matched exactly) and min_confidence (0..1, inclusive; a
+        lesson without a confidence never passes it). Each lesson result carries its fields under "lesson".
 
         order: "relevance" (default), or "newest" together with checkpoint_only=true to get the
         latest checkpoints newest first, e.g. recall(query="session checkpoint",
@@ -149,6 +155,7 @@ def register_memory_tools(server: MCPServer[Any]) -> None:
         started = time.perf_counter()
         results = svc.recall(
             query=query,
+            lesson_filter=parse_lesson_filter(lesson_filter) if lesson_filter is not None else None,
             type=MemoryType(type) if type else None,
             tier=MemoryTier(tier) if tier else None,
             session_id=session_id,
@@ -160,7 +167,10 @@ def register_memory_tools(server: MCPServer[Any]) -> None:
             caller=Caller(ids.agent_id, ids.task_id),
         )
         latency_ms = (time.perf_counter() - started) * 1000
-        response = json.dumps([ref.model_dump(mode="json") for ref in results])
+        # A result that is not a lesson has no `lesson` key, as before lessons existed (memkernel-0-19 plan US4)
+        response = json.dumps(
+            [ref.model_dump(mode="json", exclude=None if ref.lesson is not None else {"lesson"}) for ref in results]
+        )
         recall_log.append(
             svc.settings,
             recall_log.ORIGIN_TOOL,
@@ -174,6 +184,7 @@ def register_memory_tools(server: MCPServer[Any]) -> None:
                 "top_k": top_k,
                 "include_needs_review": include_needs_review,
                 "order": order,
+                **({"lesson_filter": lesson_filter} if lesson_filter is not None else {}),
             },
             ids=ids,
             memories=receipt.memories,

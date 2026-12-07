@@ -25,7 +25,8 @@ origin:
 
 Status: approved by the owner, who merged PR #173 (`8d77704`, 2026-11-29); D1–D12 and the three rules marked **(added;
 confirmed by the owner, 2026-11-29)** are final. Amended on 2026-11-29 with the owner's approval of the plan's P4:
-`reviewed_by` (FR-001, FR-009, D3, D10). The plan is `plan.md`. #171 supports the epic code-copilot-team#552 ("Define
+`reviewed_by` (FR-001, FR-009, D3, D10). Amended on 2026-12-06 with the owner's approval: a lesson is never a
+checkpoint (D10, SC-13). The plan is `plan.md`. #171 supports the epic code-copilot-team#552 ("Define
 the **experience record schema** in `memkernel`", its Phase 0).
 
 ## What memkernel does today (`main` at `80cfe1c`)
@@ -301,6 +302,11 @@ the owner approves the spec; the plan follows them.
     `created_at` from the caller is refused: memkernel sets it (FR-001). This is a deliberate version lock: a caller
     written for a newer schema than memkernel supports is refused, rather than having fields it sent silently dropped
     or kept unchecked.
+  - **(added; approved by the owner, 2026-12-06)** A lesson is never a checkpoint: `retain` with `type="lesson"` and
+    `checkpoint=true` is refused, also as a retry of an existing lesson. A checkpoint lesson would break FR-011 (the
+    latest-checkpoint recovery block would show it), would be written in the caller's own task or agent scope instead
+    of `project` (a checkpoint without a scope goes there, harness foundations B4), and a dedup hit, which rewrites
+    `checkpoint`, would mark an existing lesson as one. Refusing it at `retain` closes all three at the boundary.
 - **D11 Expiring and demoting an existing lesson.** #171 asks to "expire or demote stale lessons", and its API list
   has "expire". **Provisional (owner): as recommended.** Both are review outcomes (D2). Under each, the old record is
   kept, superseded, and nothing is changed in place.
@@ -363,4 +369,5 @@ the owner approves the spec; the plan follows them.
 - **SC-13 (D10, D11, D12)** Each D10 rule refuses a breaking lesson with `ValueError` and writes nothing; a lesson
   superseded by one with a past `expires_at` is no longer returned, and neither is its replacement; promoting a lesson
   to another type, or another type to `lesson`, and a `supersedes` across the `lesson` type in either direction, raise
-  `ValueError`.
+  `ValueError`. A lesson with `checkpoint=true` raises `ValueError` and writes nothing, and its retry leaves the
+  existing lesson not a checkpoint (D10, amended 2026-12-06).
