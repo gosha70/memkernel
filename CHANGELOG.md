@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Security
 
+- **`poetry.lock` pins `filelock` 4.3.3** (was 4.2.4, which has 30 published advisories; fixed in 4.3.0, one also in
+  4.2.12). `filelock` is not a direct dependency: `huggingface-hub`, `torch` and `cachecontrol` pull it in, so a
+  wheel install resolves it itself; installs from the lock, such as the calibration image, get the fixed version.
 - **The HTTP transport checks `Host` and `Origin` on every bind** (#148). The MCP SDK already did this for a
   loopback bind (`127.0.0.1`, the default), so a default setup was not open to DNS rebinding. A non-loopback bind
   (`MEMKERNEL_HOST=0.0.0.0` or an address) had no check: a specific address now allows only itself, and a wildcard
