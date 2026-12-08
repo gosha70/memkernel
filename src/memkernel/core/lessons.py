@@ -23,7 +23,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-LESSON_DECISIONS: tuple[str, ...] = ("accepted", "rejected", "deferred")
+DECISION_ACCEPTED = "accepted"
+LESSON_DECISIONS: tuple[str, ...] = (DECISION_ACCEPTED, "rejected", "deferred")
 LESSON_APPLICABILITY: tuple[str, ...] = ("general", "domain", "repo")
 APPLICABILITY_REPO = "repo"
 # A lesson with one of these decisions is written long-term and never purged (D9): what did not work, or waits for
@@ -69,6 +70,7 @@ LESSON_FILTER_FIELDS: frozenset[str] = frozenset(
 LESSON_KEY_PREFIX = "lesson_"
 LESSON_IDENTITY_KEY = f"{LESSON_KEY_PREFIX}identity"
 _TEXT_KEYS = {name: f"{LESSON_KEY_PREFIX}{name}" for name in (*_TEXT_FIELDS, FIELD_DECISION, FIELD_APPLICABILITY)}
+LESSON_COMPONENT_KEY = _TEXT_KEYS[FIELD_COMPONENT]
 LESSON_CONFIDENCE_KEY = f"{LESSON_KEY_PREFIX}{FIELD_CONFIDENCE}"
 LESSON_EXPIRES_AT_KEY = f"{LESSON_KEY_PREFIX}{FIELD_EXPIRES_AT}"
 LESSON_EVIDENCE_KEY = f"{LESSON_KEY_PREFIX}{FIELD_EVIDENCE}"

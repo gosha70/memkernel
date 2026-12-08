@@ -90,6 +90,14 @@ class MemKernelSettings(BaseSettings):
     observation_ttl_days: int = 7  # base TTL for short-term `observation` memories
     task_ttl_hours: int = 24  # base TTL for working-memory `task` records
     lesson_ttl_days: int = 90  # base TTL for accepted, unpromoted (short-term) `lesson` memories (memkernel-0-19 P1)
+    # consolidate(lessons=True)'s lesson report (memkernel-0-19-experience-library P1, P2): accepted lessons whose
+    # retention window ends within this many days; the confidence from which an accepted lesson is a promotion
+    # candidate; the cosine similarity from which two lessons are reported as overlapping (uncalibrated: the
+    # supersede-suggestion threshold's value, calibrated on other memories); the most recent lessons compared.
+    lesson_purge_warning_days: int = Field(default=14, ge=0)
+    lesson_promote_min_confidence: float = Field(default=0.8, ge=0.0, le=1.0)
+    lesson_overlap_threshold: float = Field(default=0.61, ge=0.0, le=1.0)
+    lesson_overlap_scan_limit: int = Field(default=200, ge=0)
     access_boost: float = 0.5  # each recall extends TTL by this fraction of the base TTL
     recency_half_life_days: float = 7.0  # recency decay half-life for short-term memories
 

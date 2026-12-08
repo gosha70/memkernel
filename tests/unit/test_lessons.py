@@ -40,6 +40,8 @@ from memkernel.lifecycle import MemoryLifecycle
 from memkernel.retrieval.search import _build_where_filter, _metadata_matches
 from memkernel.wiki.sync import WikiExporter
 from tests.conftest import MockEmbedding
+from tests.unit.test_documents import _build as _build_with_documents
+from tests.unit.test_documents import _long_document
 
 if TYPE_CHECKING:
     from memkernel.core.services import MemoryService
@@ -629,6 +631,16 @@ def test_dense_and_sparse_filters_keep_exactly_the_same_records() -> None:
         assert dense == sparse, lesson_filter
 
 
+def test_a_lesson_filter_never_returns_a_document_through_its_chunks() -> None:
+    """A document's chunk records pass every metadata filter and resolve to their summary, which the filter checks."""
+    svc, _, _ = _build_with_documents()
+    document = svc.retain(_long_document(), MemoryType.DOCUMENT, source="notes.md")
+    lesson = svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson())
+    assert document in {r.ref_id for r in svc.recall("section", top_k=20, touch=False)}
+    found = {r.ref_id for r in svc.recall("section", top_k=20, touch=False, lesson_filter=LessonFilter())}
+    assert found == {lesson}
+
+
 @pytest.mark.parametrize(
     "where",
     [
@@ -752,3 +764,221 @@ def test_a_lesson_is_never_a_checkpoint() -> None:
     memory = svc.get(ref, touch=False)
     assert memory is not None and not memory.checkpoint
     assert svc.checkpoints_newest_first() == []
+
+
+# --- US5, SC-9 and SC-13 (FR-007, D12): review chains ---
+
+
+def test_a_second_outcome_for_a_superseded_lesson_is_refused_naming_its_successor() -> None:
+    svc = _service()
+    old = svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson())
+    first = svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson(decision="rejected"), supersedes=old)
+    assert svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson(decision="rejected"), supersedes=old) == first
+    with pytest.raises(ValueError, match=f"already superseded by {first}"):
+        svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson(decision="deferred"), supersedes=old)
+    assert svc._vector_store.count() == 2
+    memory = svc.get(old, touch=False)
+    assert memory is not None and memory.superseded_by == first
+
+
+def test_a_lesson_with_a_live_promoted_copy_is_superseded_through_the_copy() -> None:
+    svc = _service()
+    source, copy = _with_promoted_lesson(svc)
+    with pytest.raises(ValueError, match=f"live promoted copy {copy}"):
+        svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson(decision="rejected"), supersedes=source)
+    assert svc._vector_store.count() == 2
+    outcome = svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson(decision="rejected"), supersedes=copy)
+    marks = {ref: m.superseded_by for ref in (source, copy) if (m := svc.get(ref, touch=False)) is not None}
+    assert marks == {source: outcome, copy: outcome}  # the stale source cannot reappear beside the outcome
+    assert [r.ref_id for r in svc.recall(CONTENT, type=MemoryType.LESSON, touch=False)] == [outcome]
+
+
+def test_a_retried_outcome_completes_the_source_marker() -> None:
+    svc = _service()
+    source, copy = _with_promoted_lesson(svc)
+    args: dict[str, Any] = {"lesson": _lesson(decision="rejected"), "supersedes": copy}
+    outcome = svc.retain(CONTENT, MemoryType.LESSON, **args)
+    svc._vector_store.update_metadata(source, {"superseded_by": ""})  # as if the write failed part-way
+    assert svc.retain(CONTENT, MemoryType.LESSON, **args) == outcome
+    memory = svc.get(source, touch=False)
+    assert memory is not None and memory.superseded_by == outcome
+
+
+def test_a_withdrawn_lesson_cannot_be_superseded() -> None:
+    svc = _service()
+    ref = svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson())
+    assert svc.withdraw(ref, "deprecated")
+    with pytest.raises(ValueError, match="withdrawn"):
+        svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson(decision="rejected"), supersedes=ref)
+
+
+@pytest.mark.parametrize("crossing", ["fact supersedes lesson", "lesson supersedes fact", "lesson supersedes nothing"])
+def test_supersedes_never_crosses_the_lesson_type(crossing: str) -> None:
+    svc = _service()
+    lesson = svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson())
+    fact = svc.retain("We use PostgreSQL.", MemoryType.FACT)
+    with pytest.raises(ValueError, match="D12"):
+        if crossing == "fact supersedes lesson":
+            svc.retain("We use PostgreSQL 17.", MemoryType.FACT, supersedes=lesson)
+        elif crossing == "lesson supersedes fact":
+            svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson(decision="rejected"), supersedes=fact)
+        else:
+            svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson(decision="rejected"), supersedes="no-such-ref")
+    assert svc._vector_store.count() == 2
+    assert all((m := svc.get(ref, touch=False)) is not None and m.superseded_by is None for ref in (lesson, fact))
+
+
+def test_re_recording_an_outcome_whose_promoted_original_was_purged() -> None:
+    """The external review's sequence: an outcome is promoted, its short-term original is purged, then the outcome is
+    re-recorded. No record is written beside the live copy, and the reviewed lesson's marker is not overwritten."""
+    svc = _service(lesson_ttl_days=90)
+    reviewed = svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson())
+    args: dict[str, Any] = {"lesson": _lesson(task_ref="review-1"), "supersedes": reviewed}
+    outcome = svc.retain(CONTENT, MemoryType.LESSON, **args)
+    copy = svc.promote(outcome, MemoryType.LESSON)
+    assert copy is not None
+    _age(svc, outcome, 91)
+    assert svc.forget_expired() == 1 and svc.get(outcome, touch=False) is None
+
+    with pytest.raises(ValueError, match=f"already superseded by {outcome}"):
+        svc.retain(CONTENT, MemoryType.LESSON, **args)
+    assert svc._vector_store.count() == 2  # the reviewed lesson and the copy
+    memory = svc.get(reviewed, touch=False)
+    assert memory is not None and memory.superseded_by == outcome
+    assert [r.ref_id for r in svc.recall(CONTENT, type=MemoryType.LESSON, touch=False)] == [copy]
+
+
+# --- US5, SC-4, SC-5 and SC-12 (FR-004, FR-005, D9): consolidate's lesson report ---
+
+
+def test_lesson_candidates_follow_the_configured_rule_and_nothing_is_promoted() -> None:
+    svc = _service(lesson_promote_min_confidence=0.8)
+    at_min = svc.retain("Edit A.", MemoryType.LESSON, lesson=_lesson(confidence=0.8))
+    high = svc.retain("Edit B.", MemoryType.LESSON, lesson=_lesson(confidence=0.95))
+    svc.retain("Edit C.", MemoryType.LESSON, lesson=_lesson(confidence=0.79))
+    svc.retain("Edit D.", MemoryType.LESSON, lesson=_lesson())  # no confidence
+    svc.retain("Edit E.", MemoryType.LESSON, lesson=_lesson(decision="rejected", confidence=0.99))  # long-term
+    svc.retain("Edit F.", MemoryType.LESSON, lesson=_lesson(confidence=0.9, expires_at=_past()))
+    promoted = svc.retain("Edit G.", MemoryType.LESSON, lesson=_lesson(confidence=0.9))
+    assert svc.promote(promoted, MemoryType.LESSON) is not None
+    before = svc._vector_store.count()
+    report = svc.consolidate(purge=False, lessons=True)
+    assert [c["ref_id"] for c in report["lesson_candidates"]] == [high, at_min]
+    assert report["lesson_candidates"][0]["lesson"]["confidence"] == 0.95
+    assert report["candidates"] == [] and svc._vector_store.count() == before
+
+
+def _same_edit(task_ref: str, **overrides: Any) -> dict[str, Any]:
+    return _lesson(task_ref=task_ref, **overrides)
+
+
+def test_overlapping_lessons_are_reported_once_and_nothing_is_merged() -> None:
+    # MockEmbedding is not semantic (unrelated texts score about 0.8), so only identical text counts here
+    svc = _service(lesson_overlap_threshold=0.99)
+    first = svc.retain(CONTENT, MemoryType.LESSON, lesson=_same_edit("t1"))
+    second = svc.retain(CONTENT, MemoryType.LESSON, lesson=_same_edit("t2"))
+    svc.retain(CONTENT, MemoryType.LESSON, lesson=_same_edit("t3", component="memory"))  # another component
+    svc.retain(CONTENT, MemoryType.LESSON, lesson=_same_edit("t4", applicability="repo", repo="org/b"))  # another repo
+    svc.retain("A different edit entirely.", MemoryType.LESSON, lesson=_same_edit("t5"))
+    before = svc._vector_store.count()
+    report = svc.consolidate(purge=False, lessons=True)
+    assert report["lesson_overlaps"] == [{"ref_ids": sorted([first, second]), "similarity": 1.0}]
+    assert report["lesson_overlaps_truncated"] is False
+    assert svc._vector_store.count() == before
+    assert all((m := svc.get(ref, touch=False)) is not None and not m.retired() for ref in (first, second))
+
+
+def test_a_promoted_copy_and_its_source_are_not_an_overlap() -> None:
+    svc = _service()
+    _with_promoted_lesson(svc)
+    assert svc.consolidate(purge=False, lessons=True)["lesson_overlaps"] == []
+
+
+def test_the_overlap_check_stops_at_its_cap_and_says_so() -> None:
+    svc = _service(lesson_overlap_scan_limit=2)
+    oldest = svc.retain(CONTENT, MemoryType.LESSON, lesson=_same_edit("t1"))
+    middle = svc.retain(CONTENT, MemoryType.LESSON, lesson=_same_edit("t2"))
+    newest = svc.retain(CONTENT, MemoryType.LESSON, lesson=_same_edit("t3"))
+    _age(svc, oldest, 3)
+    _age(svc, middle, 2)
+    _age(svc, newest, 1)
+    report = svc.consolidate(purge=False, lessons=True)
+    assert [o["ref_ids"] for o in report["lesson_overlaps"]] == [sorted([middle, newest])]
+    assert report["lesson_overlaps_truncated"] is True
+
+
+def test_lessons_close_to_being_purged_are_listed_and_listing_changes_nothing() -> None:
+    svc = _service(lesson_ttl_days=90, lesson_purge_warning_days=14)
+    soon = svc.retain("Edit A.", MemoryType.LESSON, lesson=_lesson())
+    hidden = svc.retain("Edit B.", MemoryType.LESSON, lesson=_lesson(expires_at=_past()))
+    later = svc.retain("Edit C.", MemoryType.LESSON, lesson=_lesson())
+    rejected = svc.retain("Edit D.", MemoryType.LESSON, lesson=_lesson(decision="rejected"))
+    for ref in (soon, hidden, rejected):
+        _age(svc, ref, 80)
+    _age(svc, later, 10)
+    report = svc.consolidate(purge=False, lessons=True)
+    listed = {item["ref_id"]: item["purge_at"] for item in report["lesson_purge_soon"]}
+    assert set(listed) == {soon, hidden}  # one already hidden by expires_at is listed: the purge deletes it anyway
+    memory = svc.get(soon, touch=False)
+    assert memory is not None
+    assert datetime.fromisoformat(listed[soon]) == memory.timestamp + timedelta(days=90)
+    assert svc.forget_expired() == 0 and svc._vector_store.count() == 4
+
+
+def test_a_retry_takes_a_lesson_off_the_purge_soon_list() -> None:
+    """The purge counts the window from the refreshed time after a retry (US3), and so does the report."""
+    svc = _service(lesson_ttl_days=90, lesson_purge_warning_days=14)
+    ref = svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson())
+    _age(svc, ref, 80)
+    assert [i["ref_id"] for i in svc.consolidate(purge=False, lessons=True)["lesson_purge_soon"]] == [ref]
+    assert svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson()) == ref
+    assert svc.consolidate(purge=False, lessons=True)["lesson_purge_soon"] == []
+
+
+def test_a_consolidate_without_lessons_has_no_lesson_key() -> None:
+    svc = _service()
+    svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson(confidence=1.0))
+    assert not [key for key in svc.consolidate(purge=False) if key.startswith("lesson")]
+
+
+def test_no_hook_runs_the_lesson_report(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each hook's consolidate (session start, pre-compact, post-compact, session end) does no lesson work."""
+    svc = _service()
+    svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson(confidence=1.0))
+    svc.retain(CONTENT, MemoryType.EPISODE, checkpoint=True)
+    reports: list[object] = []
+    lesson_searches: list[object] = []
+    real_search = svc._vector_store.search_dense
+    monkeypatch.setattr(svc, "_lesson_report", lambda *a, **k: reports.append(a) or {})
+
+    def search(embedding: list[float], top_k: int, where: dict[str, Any] | None = None) -> Any:
+        if "lesson_component" in repr(where):
+            lesson_searches.append(where)
+        return real_search(embedding, top_k, where)
+
+    monkeypatch.setattr(svc._vector_store, "search_dense", search)
+    lifecycle = MemoryLifecycle(svc, svc._settings)
+    for path in ("startup", "pre-compact", "post-compact", "session-end"):
+        _run_hook(lifecycle, path)
+    assert reports == [] and lesson_searches == []
+
+
+@pytest.mark.parametrize("direction", ["a fact marks a lesson", "a lesson marks a fact"])
+def test_supersede_never_crosses_the_lesson_type(direction: str) -> None:
+    """D12 through ``MemoryService.supersede``, which the wiki import's ``corrects:`` uses."""
+    svc = _service()
+    lesson = svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson())
+    fact = svc.retain("We use PostgreSQL.", MemoryType.FACT)
+    target, by = (lesson, fact) if direction == "a fact marks a lesson" else (fact, lesson)
+    with pytest.raises(ValueError, match="D12"):
+        svc.supersede(target, by)
+    assert all((m := svc.get(ref, touch=False)) is not None and m.superseded_by is None for ref in (lesson, fact))
+
+
+def test_supersede_between_two_lessons_still_works() -> None:
+    svc = _service()
+    old = svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson())
+    new = svc.retain(CONTENT + " Always.", MemoryType.LESSON, lesson=_lesson())
+    assert svc.supersede(old, new) is True
+    memory = svc.get(old, touch=False)
+    assert memory is not None and memory.superseded_by == new

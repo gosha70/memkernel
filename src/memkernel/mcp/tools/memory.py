@@ -278,6 +278,7 @@ def register_memory_tools(server: MCPServer[Any]) -> None:
         revalidate: bool = False,
         agent_id: str | None = None,
         task_id: str | None = None,
+        lessons: bool = False,
         ctx: Context[Any, Any] | None = None,
     ) -> str:
         """Run a consolidation pass: purge expired short-term memories and return the
@@ -289,6 +290,10 @@ def register_memory_tools(server: MCPServer[Any]) -> None:
         against its file and flags changed or missing ones (report under "revalidated").
         Candidates are memories this caller can see (agent_id, task_id; default: MEMKERNEL_AGENT_ID,
         MEMKERNEL_TASK_ID); the purge and revalidation cover the whole store.
+        lessons=true adds the lesson report: lesson_candidates (accepted lessons to promote, by confidence),
+        lesson_overlaps (pairs of similar lessons with the same component and repo, to combine by retaining one
+        that supersedes them), lesson_overlaps_truncated, and lesson_purge_soon (accepted lessons the purge will
+        delete soon, with purge_at). Nothing is promoted, merged or deleted because of it.
         """
         svc = _service(ctx)
         return json.dumps(
@@ -298,6 +303,7 @@ def register_memory_tools(server: MCPServer[Any]) -> None:
                 synthesize=synthesize,
                 revalidate=revalidate,
                 caller=_caller(svc, agent_id, task_id),
+                lessons=lessons,
             )
         )
 

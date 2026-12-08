@@ -34,9 +34,9 @@ Two build PRs (P6): PR 1 is US1; PR 2 is US2–US6, after PR 1 merges.
   spec D10 and SC-13, and the plan's caller table (SC-13)
 
 ## US5: review chains and the lesson report (PR 2)
-- [ ] FR-007's target rules and D12's `supersedes` rule, including the source marker of a promoted copy (FR-007, D12;
+- [x] FR-007's target rules and D12's `supersedes` rule, including the source marker of a promoted copy (FR-007, D12;
   SC-9, SC-13)
-- [ ] `consolidate(lessons=True)`'s `lesson_candidates`, `lesson_overlaps` (capped) and `lesson_purge_soon`; the hooks'
+- [x] `consolidate(lessons=True)`'s `lesson_candidates`, `lesson_overlaps` (capped) and `lesson_purge_soon`; the hooks'
   `consolidate` does no lesson work; P1 and P2's settings (FR-004, FR-005, D5, D9, P1, P2; SC-4, SC-5, SC-12)
 
 ## US6: docs (PR 2)

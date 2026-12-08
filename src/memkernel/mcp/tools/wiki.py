@@ -120,7 +120,7 @@ def register_wiki_tools(server: MCPServer[Any]) -> None:
         page edited after approval keeps its last approved memory. An approved page's "corrects"
         frontmatter key (comma-separated memory ref_ids) supersedes the memories it names, keeping
         their records: "corrections" lists them, "unresolved" the references not applied (unknown,
-        another project's, a wiki memory, already superseded) with a reason, "invalid_corrects" a
+        another project's, a wiki memory, a lesson, already superseded) with a reason, "invalid_corrects" a
         value that breaks the grammar. Without wiki-studio every page file is imported, drafts
         included ("governed": false). An installed wiki-studio that is broken or older than 0.7.0
         imports nothing and reports "import_error". "skipped" lists pages that cannot be imported

@@ -653,3 +653,23 @@ def test_a_page_imported_before_the_link_gains_it_and_a_revision_can_drop_it(tmp
     assert unreferenced.linked == [] and unreferenced.unlinked == []
     (current,) = w.wiki_memories()
     assert current.wiki_source is None
+
+
+def test_a_page_that_corrects_a_lesson_is_reported_and_the_lesson_stays_live(tmp_path: Path) -> None:
+    """memkernel-0-19-experience-library D12: a wiki page's memory is never a lesson, so a page whose ``corrects:``
+    names a lesson is refused by ``supersede``; the import reports it as unresolved, with the reason."""
+    w = Wiki(tmp_path)
+    lesson = {"component": "guardrail", "decision": "accepted", "applicability": "general", "schema_version": "1"}
+    lesson_ref = w.svc.retain("Refuse edits to generated files.", MemoryType.LESSON, lesson=lesson)
+    w.svc.retain(WRONG, MemoryType.CONVENTION)
+    (rel,) = w.export()
+    w.update(rel, lambda text: _correct(text, lesson_ref).replace(WRONG, RIGHT))
+    w.approve(rel)
+
+    report = w.import_pages()
+
+    assert report.imported == [rel] and report.corrections == [] and report.invalid_corrects == []
+    (item,) = report.unresolved
+    assert item["page"] == rel and item["token"] == lesson_ref and "D12" in item["reason"]
+    memory = w.svc.get(lesson_ref, touch=False)
+    assert memory is not None and memory.superseded_by is None

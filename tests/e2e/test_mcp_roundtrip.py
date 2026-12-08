@@ -695,3 +695,23 @@ async def test_mcp_recall_returns_lessons_only_when_asked() -> None:
         assert bad.is_error and "unknown keys" in _text(bad)
         checkpoint = await client.call_tool("retain", arguments={**kept, "checkpoint": True})
         assert checkpoint.is_error and "never a checkpoint" in _text(checkpoint)
+
+
+@pytest.mark.e2e
+async def test_mcp_consolidate_reports_lessons_only_when_asked() -> None:
+    """memkernel-0-19-experience-library FR-004, FR-005: the lesson report is under consolidate(lessons=true) only."""
+    server = create_server(settings=_test_settings(), embedding=MockEmbedding(dimension=384))
+    lesson = {"component": "guardrail", "decision": "accepted", "applicability": "general", "schema_version": "1"}
+    async with Client(server) as client:
+        args = {
+            "content": "Refuse edits to generated files.",
+            "type": "lesson",
+            "lesson": {**lesson, "confidence": 0.9},
+        }
+        ref_id = json.loads(_text(await client.call_tool("retain", arguments=args)))["ref_id"]
+        plain = json.loads(_text(await client.call_tool("consolidate", arguments={})))
+        assert not [key for key in plain if key.startswith("lesson")]
+        report = json.loads(_text(await client.call_tool("consolidate", arguments={"lessons": True})))
+        assert [c["ref_id"] for c in report["lesson_candidates"]] == [ref_id]
+        assert report["lesson_overlaps"] == [] and report["lesson_overlaps_truncated"] is False
+        assert report["lesson_purge_soon"] == []
