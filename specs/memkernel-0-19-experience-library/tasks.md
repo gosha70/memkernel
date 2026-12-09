@@ -40,5 +40,5 @@ Two build PRs (P6): PR 1 is US1; PR 2 is US2–US6, after PR 1 merges.
   `consolidate` does no lesson work; P1 and P2's settings (FR-004, FR-005, D5, D9, P1, P2; SC-4, SC-5, SC-12)
 
 ## US6: docs (PR 2)
-- [ ] `docs/schemas/lesson-v1.md`; README section, example and settings (the overlap threshold marked uncalibrated);
+- [x] `docs/schemas/lesson-v1.md`; README section, example and settings (the overlap threshold marked uncalibrated);
   `lesson` in the tiers document and ADR-007; CHANGELOG (FR-008, P2, P5; SC-7)

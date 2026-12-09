@@ -20,6 +20,29 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **The Harness² experience library: lessons** (#171; specs/memkernel-0-19-experience-library, schema in
+  `docs/schemas/lesson-v1.md`). A new memory type, `lesson`, records a harness edit that was proposed, tested and
+  accepted, rejected or deferred. Its content is the proposed edit, and its fields are one `lesson` object:
+  component, decision, applicability, repo, task type and reference, confidence, `expires_at`, opaque evidence
+  references with their schema versions, `reviewed_by`, and memkernel's `created_at`. No tool is added (still nine).
+  - `retain(type="lesson", lesson={...})` checks every field at the boundary and refuses a lesson with
+    `checkpoint=true`. A lesson dedups only into an equal live lesson, so a retry returns the same record.
+  - `recall`'s `lesson_filter` selects lessons by component, task type, repo, decision, applicability and a minimum
+    confidence, and each result carries the lesson's fields. Lessons appear nowhere else: not in a recall without
+    `type="lesson"` or `lesson_filter`, the hook blocks, `consolidate`'s candidates, health or `wiki_export`.
+  - Tiers: an accepted lesson is short-term (`MEMKERNEL_LESSON_TTL_DAYS`, 90); a rejected or deferred lesson, one that
+    supersedes a long-term lesson, and a promoted copy are long-term and never purged. A record's stored tier now
+    drives its retention and decay. `expires_at` hides a lesson without deleting it.
+  - Review outcomes and replacements are new lessons that supersede the old ones; a lesson supersedes exactly one, so
+    a merge supersedes one overlapping lesson and expires the others the same way (the README's two steps). A lesson
+    supersedes and is superseded only by a lesson, through `retain` and `supersede` alike; a wiki page whose
+    `corrects:` names a lesson is listed under `unresolved`. A lesson already superseded, or one with a live promoted
+    copy, is refused. `promote` copies an accepted lesson into the long-term tier and is refused across the lesson type.
+  - `consolidate(lessons=true)` adds `lesson_candidates`, `lesson_overlaps` (capped, with
+    `lesson_overlaps_truncated`) and `lesson_purge_soon`, under four new settings:
+    `MEMKERNEL_LESSON_PURGE_WARNING_DAYS`, `MEMKERNEL_LESSON_PROMOTE_MIN_CONFIDENCE`,
+    `MEMKERNEL_LESSON_OVERLAP_THRESHOLD` (uncalibrated) and `MEMKERNEL_LESSON_OVERLAP_SCAN_LIMIT`.
+  - Results for memories that are not lessons are unchanged: `get` and `recall` add no `lesson` key to them.
 - **An approved wiki page is shown instead of the memory it was exported from** (#164;
   specs/memkernel-0-18-imported-page-collapse). A governed `wiki_import` links an approved page's memory to the
   memory its `memkernel_ref` names (the reserved tag `wiki-source:<ref_id>`, which `retain` refuses and `promote`

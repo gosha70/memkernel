@@ -60,11 +60,22 @@ reasons about tiers unless it wants to filter by one).
 
 A record's stored `tier` is what its retention window and its recency decay
 are computed from (memkernel-0-19-experience-library D9; ADR-007's note).
-Every record is written in its type's tier, and a record without a stored
-tier (a store from before 0.2) loads its type's, so the two agree for every
-record today. A short-term or working record of a type with no retention
-setting has no retention window: it never expires by tier and the purge
-never deletes it; it still decays as its tier does.
+Every record except a lesson is written in its type's tier, and a record
+without a stored tier (a store from before 0.2) loads its type's. A
+short-term or working record of a type with no retention setting has no
+retention window: it never expires by tier and the purge never deletes it;
+it still decays as its tier does.
+
+`lesson` is the one type written in either of two tiers (D9). An accepted
+lesson is short-term, kept for `MEMKERNEL_LESSON_TTL_DAYS` (90 days,
+extended by each recall); promoting it keeps a long-term copy, and the
+short-term original is still purged. A rejected or deferred
+lesson, a lesson that supersedes a long-term lesson, and a promoted copy are
+long-term, so they are never purged and do not decay. The tier is fixed when
+the record is written: it depends only on the decision and on the tier of
+the lesson it supersedes, so a retried review outcome gets the same tier. A
+lesson's own `expires_at` hides it from recall but never deletes it. See
+`docs/schemas/lesson-v1.md` and the README's "Experience library".
 
 ### Why the slow/fast split matters (HRM, TRM)
 

@@ -840,12 +840,43 @@ def test_re_recording_an_outcome_whose_promoted_original_was_purged() -> None:
     _age(svc, outcome, 91)
     assert svc.forget_expired() == 1 and svc.get(outcome, touch=False) is None
 
-    with pytest.raises(ValueError, match=f"already superseded by {outcome}"):
+    with pytest.raises(ValueError, match=f"superseded by {outcome}, which is no longer in the store; .* copy {copy}"):
         svc.retain(CONTENT, MemoryType.LESSON, **args)
     assert svc._vector_store.count() == 2  # the reviewed lesson and the copy
     memory = svc.get(reviewed, touch=False)
     assert memory is not None and memory.superseded_by == outcome
     assert [r.ref_id for r in svc.recall(CONTENT, type=MemoryType.LESSON, touch=False)] == [copy]
+
+
+def test_a_purged_successor_with_no_copy_is_named_as_gone() -> None:
+    svc = _service(lesson_ttl_days=90)
+    reviewed = svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson())
+    outcome = svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson(task_ref="review-1"), supersedes=reviewed)
+    _age(svc, outcome, 91)
+    assert svc.forget_expired() == 1
+    with pytest.raises(ValueError, match=f"superseded by {outcome}, which is no longer in the store; no live promoted"):
+        svc.retain(CONTENT, MemoryType.LESSON, lesson=_lesson(decision="rejected"), supersedes=reviewed)
+
+
+def test_overlapping_lessons_are_merged_in_two_steps() -> None:
+    """The documented merge (SC-4, D2, D11): a lesson supersedes one lesson, so the merged lesson supersedes one of the
+    overlapping lessons and each other one is retired the way a lesson is expired. Only the merged lesson is returned,
+    and every record stays readable."""
+    svc = _service(lesson_overlap_threshold=0.99)
+    first = svc.retain(CONTENT, MemoryType.LESSON, lesson=_same_edit("t1"))
+    second = svc.retain(CONTENT, MemoryType.LESSON, lesson=_same_edit("t2"))
+    assert [o["ref_ids"] for o in svc.consolidate(purge=False, lessons=True)["lesson_overlaps"]] == [
+        sorted([first, second])
+    ]
+    merged = svc.retain(CONTENT, MemoryType.LESSON, lesson=_same_edit("t1+t2"), supersedes=first)
+    now = datetime.now(UTC).isoformat()
+    retired = svc.retain(
+        f"Merged into {merged}.", MemoryType.LESSON, lesson=_same_edit("t2", expires_at=now), supersedes=second
+    )
+    assert [r.ref_id for r in svc.recall(CONTENT, type=MemoryType.LESSON, top_k=10, touch=False)] == [merged]
+    marks = {ref: m.superseded_by for ref in (first, second) if (m := svc.get(ref, touch=False)) is not None}
+    assert marks == {first: merged, second: retired}
+    assert svc.consolidate(purge=False, lessons=True)["lesson_overlaps"] == []
 
 
 # --- US5, SC-4, SC-5 and SC-12 (FR-004, FR-005, D9): consolidate's lesson report ---

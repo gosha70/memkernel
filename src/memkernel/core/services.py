@@ -937,16 +937,28 @@ class MemoryService:
             what = "not in this store" if target is None else f"a {target.type.value}"
             raise ValueError(f"a lesson supersedes only a lesson (D12); {target_ref} is {what}")
         if target.superseded_by:
+            successor = target.superseded_by
+            if self._vector_store.get_by_id(successor) is not None:
+                raise ValueError(f"{target_ref} is already superseded by {successor}; supersede that one instead")
+            # The successor was purged (a short-term lesson past its window): name what still carries it, if anything
+            copies = self._live_promoted_copies(successor)
+            then = (
+                f"supersede its promoted copy {copies[0]} instead" if copies else "no live promoted copy of it remains"
+            )
             raise ValueError(
-                f"{target_ref} is already superseded by {target.superseded_by}; supersede that one instead"
+                f"{target_ref} is already superseded by {successor}, which is no longer in the store; {then}"
             )
         if target.withdrawn_reason:
             raise ValueError(f"{target_ref} is withdrawn ({target.withdrawn_reason}); a lesson supersedes a live one")
-        where = {"$and": [{"type": MemoryType.LESSON.value}, {"promoted_from": target_ref}]}
-        copies = sorted(m.ref_id for m in self._vector_store.list_all(where, include_content=False) if not m.retired())
+        copies = self._live_promoted_copies(target_ref)
         if copies:
             raise ValueError(f"{target_ref} has a live promoted copy {copies[0]}; supersede the copy instead")
         return target
+
+    def _live_promoted_copies(self, source_ref: str) -> list[str]:
+        """The live lessons promoted from ``source_ref``, by ``ref_id``."""
+        where = {"$and": [{"type": MemoryType.LESSON.value}, {"promoted_from": source_ref}]}
+        return sorted(m.ref_id for m in self._vector_store.list_all(where, include_content=False) if not m.retired())
 
     def _mark_promoted_source(self, target_ref: str, by_ref: str) -> None:
         """FR-007: superseding a promoted copy also marks the copy's source, if it is still live, so the stale

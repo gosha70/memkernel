@@ -291,8 +291,9 @@ def register_memory_tools(server: MCPServer[Any]) -> None:
         Candidates are memories this caller can see (agent_id, task_id; default: MEMKERNEL_AGENT_ID,
         MEMKERNEL_TASK_ID); the purge and revalidation cover the whole store.
         lessons=true adds the lesson report: lesson_candidates (accepted lessons to promote, by confidence),
-        lesson_overlaps (pairs of similar lessons with the same component and repo, to combine by retaining one
-        that supersedes them), lesson_overlaps_truncated, and lesson_purge_soon (accepted lessons the purge will
+        lesson_overlaps (pairs of similar lessons with the same component and repo; to merge, retain the merged
+        lesson superseding one, then supersede each other one with a lesson whose expires_at is now),
+        lesson_overlaps_truncated, and lesson_purge_soon (accepted lessons the purge will
         delete soon, with purge_at). Nothing is promoted, merged or deleted because of it.
         """
         svc = _service(ctx)

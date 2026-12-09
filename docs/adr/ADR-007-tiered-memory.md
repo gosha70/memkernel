@@ -28,11 +28,14 @@ synthesis (Letta, Mem0, A-MEM).
 
    *memkernel-0-19-experience-library note (D9):* a record's stored `tier`
    decides its retention window and its ranking decay; `TYPE_TIER` is the
-   tier a record of a type is written in. Every record is still written in
-   its type's tier, and a record without a stored tier loads its type's, so
-   nothing changed for existing records. A short-term or working record of a
-   type with no retention setting has no retention window: it never expires
-   by tier and is never purged.
+   tier a record of a type is written in. A record without a stored tier
+   loads its type's, so nothing changed for existing records. A short-term or
+   working record of a type with no retention setting has no retention
+   window: it never expires by tier and is never purged. `lesson` is the one
+   type written in either of two tiers: short-term when accepted (kept for
+   `MEMKERNEL_LESSON_TTL_DAYS`), long-term when rejected or deferred, when it
+   supersedes a long-term lesson, or when it is a promoted copy. Every other
+   type is written in its `TYPE_TIER` tier.
 2. Long-term memories never expire; they are replaced via
    `retain(supersedes=<ref_id>)` and superseded records are hidden from recall.
    *0.4 note (spec memkernel-0-4, FR-008):* for `code` memories supersession
