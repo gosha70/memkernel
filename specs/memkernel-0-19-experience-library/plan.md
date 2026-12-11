@@ -96,7 +96,8 @@ six phases, one `## US<n>` group each in `tasks.md`:
   `lesson_evidence_schemas` as JSON-encoded strings (D7); `lesson_identity` (below). A record is loaded with a
   `Lesson` only when its type is `lesson`; absent keys load with FR-001's defaults. No other record gains a key.
 - **`retain`** (service and MCP tool) gains `lesson: dict | None`. With `type="lesson"` it is required, and with any
-  other type it is refused (D10). The proposed edit is the content.
+  other type it is refused (D10). The proposed edit is the content. With a lesson, `checkpoint=true` is refused (D10,
+  amended with the owner's approval on 2026-12-06).
 
 ### Identity (US2, US3; FR-010)
 
@@ -127,12 +128,14 @@ six phases, one `## US<n>` group each in `tasks.md`:
   `hidden_as_expired(memory, settings, now)` is either that or `memory_is_expired`. Each caller of `memory_is_expired`
   today:
 
+  Line numbers as built (US6, the last phase); the rest of the plan cites `main` at `8d77704`.
+
   | Caller | What it does | `expires_at` applies? |
   |---|---|---|
-  | `_filter_live` (`core/services.py:1249`) | `recall` leaves the record out and counts it under `expired` | yes: uses `hidden_as_expired`, so the receipt counts an expired lesson as `expired` |
-  | `checkpoints_newest_first` (`:1395`) | skips expired checkpoints | no: a lesson is never a checkpoint; unchanged |
-  | `health` (`:1706`) | lists "expired, not yet purged" items | no: that item means "the purge will delete it"; a lesson past its `expires_at` alone is not, so it stays off the list |
-  | `forget_expired` (`:1884`), the purge | deletes short-term records past their window | **no**: `expires_at` must never make the purge delete anything; the retention window alone decides, as today |
+  | `_filter_live` (`core/services.py:1406`) | `recall` leaves the record out and counts it under `expired` | yes: uses `hidden_as_expired`, so the receipt counts an expired lesson as `expired` |
+  | `checkpoints_newest_first` (`:1552`) | skips expired checkpoints | no: a lesson is never a checkpoint, enforced at `retain` since 2026-12-06 (D10); unchanged |
+  | `health` (`:1973`) | lists "expired, not yet purged" items | no: that item means "the purge will delete it"; a lesson past its `expires_at` alone is not, so it stays off the list |
+  | `forget_expired` (`:2152`), the purge | deletes short-term records past their window | **no**: `expires_at` must never make the purge delete anything; the retention window alone decides, as today |
   | the context diff (`eval/context-diff/diff.py:255`) | reports `missing` | yes: uses `hidden_as_expired`, so a lesson expired since the run is `missing` (D5) |
 
   `get` checks neither and returns an expired lesson, as it returns any record a caller names. `consolidate`'s lesson

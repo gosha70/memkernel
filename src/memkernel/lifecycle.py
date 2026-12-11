@@ -446,7 +446,11 @@ class MemoryLifecycle:
     def _startup_context(self) -> list[Memory]:
         """Live long-term memories without a query: by type (CONTEXT_TYPE_ORDER), importance, recency (H1)."""
         rank = {t: i for i, t in enumerate(CONTEXT_TYPE_ORDER)}
-        memories = [m for m in self._service.list_memories(tier=MemoryTier.LONG_TERM) if m.parent_ref is None]
+        memories = [
+            m
+            for m in self._service.list_memories(tier=MemoryTier.LONG_TERM)
+            if m.parent_ref is None and m.type != MemoryType.LESSON  # memkernel-0-19 FR-011: no lesson in a hook block
+        ]
         return sorted(
             memories,
             key=lambda m: (rank.get(m.type, len(rank)), -m.importance, -m.timestamp.timestamp(), m.ref_id),

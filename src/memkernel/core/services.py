@@ -14,6 +14,15 @@ from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from memkernel.core import collapse as chains
+from memkernel.core.lessons import (
+    DECISION_ACCEPTED,
+    LESSON_COMPONENT_KEY,
+    LESSON_IDENTITY_KEY,
+    LESSON_LONG_TERM_DECISIONS,
+    lesson_identity,
+    lesson_to_metadata,
+    parse_lesson,
+)
 from memkernel.core.models import (
     ASK_MODES,
     CAPTURE_ANSWER_CANDIDATES,
@@ -80,6 +89,8 @@ from memkernel.core.models import (
     Caller,
     HealthItem,
     HealthReport,
+    Lesson,
+    LessonFilter,
     Memory,
     MemoryTier,
     MemoryType,
@@ -92,7 +103,7 @@ from memkernel.core.models import (
     tier_of,
 )
 from memkernel.memory.dedup import CONTENT_HASH_SCHEME, compute_content_hash
-from memkernel.memory.lifecycle import memory_is_expired
+from memkernel.memory.lifecycle import effective_ttl_days, hidden_as_expired, lesson_past_expiry, memory_is_expired
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -148,6 +159,8 @@ class _ExtraMeta:
     document_id: str | None = None
     run_id: str = ""  # memkernel-0-15-harness-foundations A2: new records only
     scope: str = SCOPE_PROJECT  # memkernel-0-15-harness-foundations B6: stored only when not project
+    lesson_metadata: dict[str, str | float] = field(default_factory=dict)  # a new lesson record's keys only
+    tier: MemoryTier | None = None  # the tier a new record is written in; None is its type's (D9: lessons set it)
 
 
 def _is_owner_answer(memory: Memory) -> bool:
@@ -231,6 +244,8 @@ def _matches_query(memory: Memory, query: SearchQuery) -> bool:
     """True when ``memory`` satisfies the metadata filters of ``query``."""
     if query.type_filter is not None and memory.type != query.type_filter:
         return False
+    if query.lesson_filter is not None and memory.type != MemoryType.LESSON:  # a document chunk hit's summary
+        return False
     if query.tier_filter is not None and memory.tier != query.tier_filter:
         return False
     if query.session_id_filter is not None and memory.session_id != query.session_id_filter:
@@ -254,7 +269,13 @@ def _artifact_ref(memory: Memory, score: float, preview_length: int) -> Artifact
         importance=memory.importance,
         needs_review=memory.needs_review,
         review_reason=memory.review_reason,
+        lesson=memory.lesson,
     )
+
+
+def _lesson_confidence(memory: Memory) -> float:
+    """A lesson's confidence, 0 when it has none (only the lesson report's ordering reads it)."""
+    return memory.lesson.confidence if memory.lesson is not None and memory.lesson.confidence is not None else 0.0
 
 
 def _exempt_from_review_hiding(memory: Memory) -> bool:
@@ -378,6 +399,7 @@ class MemoryService:
         scope: str | None = None,
         caller: Caller | None = None,
         suggestions: list[SupersedeSuggestion] | None = None,
+        lesson: dict[str, Any] | None = None,
     ) -> str:
         """Store content and return its ref_id.
 
@@ -422,10 +444,24 @@ class MemoryService:
         ``suggestions`` (memkernel-0-17 FR-001, D1), when given, is filled with live records the new one could
         supersede: for a new ``decision``, ``convention``, ``fact`` or ``procedure`` record only, never on a dedup hit
         or when ``supersedes`` is passed. Nothing is superseded because of them (D4).
+
+        ``lesson`` (memkernel-0-19-experience-library D3) holds a Harness² lesson's fields, and goes with
+        ``type=lesson`` only: one without the other, or a lesson that breaks a rule of ``core.lessons.parse_lesson``
+        (D10), raises ``ValueError`` and writes nothing. The content is the proposed edit. A lesson dedups only into a
+        live lesson with the same identity (FR-010): content, fields, scope and ``supersedes`` target. An expired lesson
+        still counts as live for dedup: ``expires_at`` only hides a lesson from recall. A lesson is never a checkpoint:
+        ``checkpoint=True`` with it raises ``ValueError`` (D10, amended 2026-12-06). A lesson is written short-term
+        when accepted, long-term when rejected or deferred or when it supersedes a long-term lesson (D9); with
+        ``promoted_from`` (``promote``) it is written long-term and dedups only into a long-term lesson.
         """
         reserved = [tag for tag in tags or [] if tag.startswith(IMPORT_ONLY_TAGS)]
         if reserved:
             raise ValueError(f"tags {reserved} are reserved for the wiki import ({', '.join(IMPORT_ONLY_TAGS)})")
+        if (type == MemoryType.LESSON) != (lesson is not None):
+            raise ValueError("type='lesson' and the lesson argument go together: pass both or neither")
+        if lesson is not None and checkpoint:
+            raise ValueError("a lesson is never a checkpoint: pass checkpoint=false with type='lesson'")
+        parsed = parse_lesson(lesson) if lesson is not None else None
         who = self._caller(caller)
         record_scope = (
             who.resolve(scope) if scope is not None else (who.effective_scope if checkpoint else SCOPE_PROJECT)
@@ -438,6 +474,12 @@ class MemoryService:
             run_id=check_id("run_id", run_id) or self._settings.run_id,
             scope=record_scope,
         )
+        if parsed is not None:
+            return self._retain_lesson(content, parsed, session_id, checkpoint, source, extra)
+        if extra.supersedes:  # memkernel-0-19-experience-library D12: a lesson is superseded only by a lesson
+            target = self._vector_store.get_by_id(extra.supersedes)
+            if target is not None and target.type == MemoryType.LESSON:
+                raise ValueError(f"{extra.supersedes} is a lesson; only a lesson supersedes a lesson (D12)")
         if type == MemoryType.DOCUMENT and self._document_store is not None:
             return self._retain_document(content, session_id, checkpoint, source, extra)
         if type == MemoryType.CODE:
@@ -683,17 +725,24 @@ class MemoryService:
         call still marks any owned chunk left without the marker, so a retry completes
         a partial mark.
         Raises ``ValueError`` and changes nothing when either record is not in this
-        store (unknown, or another project's), when they are the same record, or when
+        store (unknown, or another project's), when they are the same record, when
         ``ref_id`` is already superseded by a different record: an existing marker is
-        never overwritten.
+        never overwritten, or when exactly one of the two is a lesson
+        (memkernel-0-19-experience-library D12).
         """
         if ref_id == by_ref:
             raise ValueError(f"{ref_id} cannot supersede itself")
         target = self._vector_store.get_by_id(ref_id)
         if target is None:
             raise ValueError(f"{ref_id} is not a memory in this store")
-        if self._vector_store.get_by_id(by_ref) is None:
+        replacement = self._vector_store.get_by_id(by_ref)
+        if replacement is None:
             raise ValueError(f"{by_ref} is not a memory in this store")
+        if (target.type == MemoryType.LESSON) != (replacement.type == MemoryType.LESSON):
+            raise ValueError(
+                f"a lesson is superseded only by a lesson, and supersedes only a lesson (D12): {ref_id} is a "
+                f"{target.type.value} and {by_ref} a {replacement.type.value}"
+            )
         if target.superseded_by == by_ref:
             self._mark_superseded(ref_id, by_ref)  # idempotent: repairs chunks a failed earlier mark left
             return False
@@ -847,6 +896,102 @@ class MemoryService:
         where = {"$and": [{"document_id": document_id}, {DOCUMENT_PART_KEY: False}]}
         return self._vector_store.list_all(where)
 
+    def _retain_lesson(
+        self,
+        content: str,
+        lesson: Lesson,
+        session_id: str | None,
+        checkpoint: bool,
+        source: str,
+        extra: _ExtraMeta,
+    ) -> str:
+        """Store a lesson (memkernel-0-19-experience-library FR-010): no content dedup; a live lesson with the same
+        identity is refreshed as any dedup hit is, so its ``created_at`` stands; otherwise a new record, stamped, in
+        the tier D9 gives it. A promotion (``promoted_from``) dedups only into a long-term lesson, so it is a new
+        record and its retry finds the first copy."""
+        promotion = extra.promoted_from is not None
+        content_hash = compute_content_hash(content, HASH_SCHEME_CANONICAL)
+        identity = lesson_identity(content_hash, lesson, extra.scope, extra.supersedes)
+        existing = self._lesson_dedup_hit(identity, long_term_only=promotion)
+        if existing is not None:
+            resolved_session = session_id or self._settings.default_session_id
+            self._refresh_existing(existing, resolved_session, checkpoint, extra)
+            if extra.supersedes:  # a retry completes a marker a failure part-way left out
+                self._mark_promoted_source(extra.supersedes, existing.ref_id)
+            return existing.ref_id
+        target = self._lesson_target(extra.supersedes) if extra.supersedes else None
+        stamped = lesson.model_copy(update={"created_at": datetime.now(UTC)})
+        tier = self._lesson_tier(lesson, target, promotion)
+        extra = replace(extra, tier=tier, lesson_metadata=lesson_to_metadata(stamped, identity))
+        ref_id = self._retain_single(content, MemoryType.LESSON, session_id, checkpoint, source, extra, dedup=False)
+        if target is not None:
+            self._mark_promoted_source(target.ref_id, ref_id)
+        return ref_id
+
+    def _lesson_target(self, target_ref: str) -> Memory:
+        """The lesson a new lesson supersedes, checked after dedup (FR-007, D12), or ``ValueError`` naming why not:
+        it is not a lesson; it is no longer live (superseded or withdrawn; an expired lesson is live), naming its
+        successor; or it has a live promoted copy, naming the copy the caller supersedes instead."""
+        target = self._vector_store.get_by_id(target_ref)
+        if target is None or target.type != MemoryType.LESSON:
+            what = "not in this store" if target is None else f"a {target.type.value}"
+            raise ValueError(f"a lesson supersedes only a lesson (D12); {target_ref} is {what}")
+        if target.superseded_by:
+            successor = target.superseded_by
+            if self._vector_store.get_by_id(successor) is not None:
+                raise ValueError(f"{target_ref} is already superseded by {successor}; supersede that one instead")
+            # The successor was purged (a short-term lesson past its window): name what still carries it, if anything
+            copies = self._live_promoted_copies(successor)
+            then = (
+                f"supersede its promoted copy {copies[0]} instead" if copies else "no live promoted copy of it remains"
+            )
+            raise ValueError(
+                f"{target_ref} is already superseded by {successor}, which is no longer in the store; {then}"
+            )
+        if target.withdrawn_reason:
+            raise ValueError(f"{target_ref} is withdrawn ({target.withdrawn_reason}); a lesson supersedes a live one")
+        copies = self._live_promoted_copies(target_ref)
+        if copies:
+            raise ValueError(f"{target_ref} has a live promoted copy {copies[0]}; supersede the copy instead")
+        return target
+
+    def _live_promoted_copies(self, source_ref: str) -> list[str]:
+        """The live lessons promoted from ``source_ref``, by ``ref_id``."""
+        where = {"$and": [{"type": MemoryType.LESSON.value}, {"promoted_from": source_ref}]}
+        return sorted(m.ref_id for m in self._vector_store.list_all(where, include_content=False) if not m.retired())
+
+    def _mark_promoted_source(self, target_ref: str, by_ref: str) -> None:
+        """FR-007: superseding a promoted copy also marks the copy's source, if it is still live, so the stale
+        short-term source cannot reappear beside the new lesson. Written after the target, as ``_mark_superseded``
+        orders its writes, so a retry completes a mark a failure left out."""
+        target = self._vector_store.get_by_id(target_ref)
+        if target is None or target.type != MemoryType.LESSON or not target.promoted_from:
+            return
+        origin = self._vector_store.get_by_id(target.promoted_from)
+        if origin is not None and origin.type == MemoryType.LESSON and not origin.retired():
+            self._mark_superseded(origin.ref_id, by_ref)
+
+    def _lesson_dedup_hit(self, identity: str, *, long_term_only: bool = False) -> Memory | None:
+        """The live lesson with ``identity``, long-term first (FR-010). An expired lesson is live: ``expires_at`` only
+        hides a lesson from recall (the owner, 2026-11-29)."""
+        conditions: list[dict[str, Any]] = [{"type": MemoryType.LESSON.value}, {LESSON_IDENTITY_KEY: identity}]
+        if long_term_only:
+            conditions.append({"tier": MemoryTier.LONG_TERM.value})
+        live = [m for m in self._vector_store.list_all({"$and": conditions}, include_content=False) if not m.retired()]
+        live.sort(key=lambda m: m.tier != MemoryTier.LONG_TERM)
+        return live[0] if live else None
+
+    @staticmethod
+    def _lesson_tier(lesson: Lesson, target: Memory | None, promotion: bool) -> MemoryTier:
+        """D9: long-term for a promotion, a rejected or deferred lesson, or one that supersedes a long-term lesson (a
+        review outcome never drops below the lesson it replaces); otherwise short-term. A function of the decision and
+        the superseded record's tier only, so a retried outcome gets the same tier."""
+        if promotion or lesson.decision in LESSON_LONG_TERM_DECISIONS:
+            return MemoryTier.LONG_TERM
+        if target is not None and target.tier == MemoryTier.LONG_TERM:
+            return MemoryTier.LONG_TERM
+        return MemoryTier.SHORT_TERM
+
     def _retain_single(
         self,
         content: str,
@@ -970,7 +1115,7 @@ class MemoryService:
             "session_id": session_id,
             "timestamp": datetime.now(UTC).isoformat(),
             "type": type.value,
-            "tier": tier_of(type).value,
+            "tier": (extra.tier or tier_of(type)).value,
             "source": source,
             "hash": compute_content_hash(content, CONTENT_HASH_SCHEME),
             HASH_SCHEME_KEY: CONTENT_HASH_SCHEME,  # memkernel-0-17 D6: the scheme of this record's hashes
@@ -991,6 +1136,7 @@ class MemoryService:
         if extra.document_id:
             metadata["document_id"] = extra.document_id
             metadata[DOCUMENT_PART_KEY] = False  # a summary record, not a body/chunk part
+        metadata.update(extra.lesson_metadata)
         if type == MemoryType.DECISION and source:
             source_hash = self._source_file_hash(source, CONTENT_HASH_SCHEME)
             if source_hash is not None:
@@ -1049,6 +1195,7 @@ class MemoryService:
         receipt: RecallReceipt | None = None,
         caller: Caller | None = None,
         collapse: bool = True,
+        lesson_filter: LessonFilter | None = None,
     ) -> list[ArtifactRef]:
         """Search for memories matching the query.
 
@@ -1077,7 +1224,16 @@ class MemoryService:
         each hidden candidate under ``collapsed`` and lists it in ``receipt.collapsed``. ``collapse=False`` returns the
         filtered window's first ``top_k`` unselected: for a hook block, which selects from a larger pool itself, so a
         descendant it does not show never hides an ancestor it could.
+
+        Lessons (memkernel-0-19-experience-library FR-003, FR-011) are returned only for ``type=lesson`` or a
+        ``lesson_filter``, which the store applies, so a candidate it leaves out is not counted in the receipt; a
+        ``lesson_filter`` with another ``type``, or with ``order="newest"``, raises ``ValueError``. Each lesson result
+        carries its fields (``ArtifactRef.lesson``).
         """
+        if lesson_filter is not None and type not in (None, MemoryType.LESSON):
+            raise ValueError(f"lesson_filter returns lessons only; it cannot be combined with type={type.value!r}")
+        if lesson_filter is not None and order == ORDER_NEWEST:
+            raise ValueError(f"lesson_filter is for a relevance recall; order={ORDER_NEWEST!r} returns checkpoints")
         if order not in (ORDER_RELEVANCE, ORDER_NEWEST):
             raise ValueError(f"order must be {ORDER_RELEVANCE!r} or {ORDER_NEWEST!r}, got {order!r}")
         if order == ORDER_NEWEST:
@@ -1110,6 +1266,7 @@ class MemoryService:
                 session_id_filter=session_id,
                 checkpoint_only=checkpoint_only,
                 top_k=fetch_k,
+                lesson_filter=lesson_filter,
             )
             results = self._search_service.search(search_query)
             excluded = dict.fromkeys(EXCLUSION_REASONS, 0)  # the last window's, as A4 says
@@ -1246,7 +1403,7 @@ class MemoryService:
             if ref.ref_id in superseded:
                 drop(EXCLUDED_SUPERSEDED)
                 continue
-            if memory_is_expired(memory, self._settings):
+            if hidden_as_expired(memory, self._settings):  # a lesson past its expires_at too (D5)
                 drop(EXCLUDED_EXPIRED)
                 continue
             origin = _capture_session(memory)
@@ -1536,11 +1693,23 @@ class MemoryService:
         provenance survives. Returns None if ``ref_id`` does not exist or ``caller`` cannot see it (B2).
 
         The new memory keeps the source's scope; ``scope="project"`` publishes it, never by default (B9).
+
+        A lesson is promoted only to ``lesson``, and only a lesson is (memkernel-0-19-experience-library D12): either
+        crossing raises ``ValueError``. The copy keeps the lesson's fields, ``expires_at`` included, with a new
+        ``created_at``, and is long-term; a lesson already long-term is returned unchanged (FR-010).
         """
         who = self._caller(caller)
         source = self._vector_store.get_by_id(ref_id)
         if source is None or not who.can_see(source):
             return None
+        if (source.type == MemoryType.LESSON) != (type == MemoryType.LESSON):
+            raise ValueError(
+                f"a lesson is promoted only to lesson, and no other type to lesson (D12): {ref_id} is a "
+                f"{source.type.value} and the requested type is {type.value}"
+            )
+        if source.type == MemoryType.LESSON and source.tier == MemoryTier.LONG_TERM:
+            return source.ref_id
+        lesson = source.lesson.model_dump(mode="json", exclude={"created_at"}) if source.lesson is not None else None
         # A promoted copy is an ordinary memory: it never carries the wiki import's tags, so it is never a second
         # record of a wiki page (memkernel-0-7-wiki-scope S8).
         kept = [t for t in source.tags if t != WIKI_TAG and not t.startswith(WIKI_IMPORT_TAG_PREFIXES)]
@@ -1555,6 +1724,7 @@ class MemoryService:
             promoted_from=ref_id,
             scope=scope if scope is not None else source.scope,
             caller=who,
+            lesson=lesson,
         )
 
     def consolidate(
@@ -1565,6 +1735,7 @@ class MemoryService:
         synthesize: bool = False,
         revalidate: bool = False,
         caller: Caller | None = None,
+        lessons: bool = False,
     ) -> dict[str, Any]:
         """Run a consolidation pass and return promotion candidates.
 
@@ -1589,6 +1760,15 @@ class MemoryService:
         Without ``synthesize`` this is deliberately LLM-free: the server does
         the bookkeeping, the agent does the synthesis (see
         docs/architecture/memory-tiers.md).
+
+        ``lessons=True`` (memkernel-0-19-experience-library FR-004, FR-005, D9) adds the lesson report, computed only
+        then; the hooks never ask for it. Each key lists lessons ``caller`` can see:
+        ``lesson_candidates`` (accepted, live, short-term, not promoted, not past ``expires_at``, confidence at or
+        above ``MEMKERNEL_LESSON_PROMOTE_MIN_CONFIDENCE``), ``lesson_overlaps`` (pairs with the same component and
+        repo at or above ``MEMKERNEL_LESSON_OVERLAP_THRESHOLD``; ``lesson_overlaps_truncated`` when more than
+        ``MEMKERNEL_LESSON_OVERLAP_SCAN_LIMIT`` lessons were left to compare) and ``lesson_purge_soon`` (accepted,
+        live, short-term, not promoted, whose retention window ends within ``MEMKERNEL_LESSON_PURGE_WARNING_DAYS``,
+        each with ``purge_at``). Listing a lesson changes nothing.
         """
         who = self._caller(caller)
         revalidated = self.revalidate() if revalidate else None
@@ -1608,6 +1788,7 @@ class MemoryService:
             m
             for m in all_memories
             if m.tier != MemoryTier.LONG_TERM
+            and m.type != MemoryType.LESSON  # memkernel-0-19 FR-011: lessons have their own report (lessons=True)
             and m.ref_id not in promoted_sources
             and not m.checkpoint
             and not m.retired()
@@ -1655,8 +1836,94 @@ class MemoryService:
         }
         if revalidated is not None:
             report["revalidated"] = revalidated
+        if lessons:
+            report.update(self._lesson_report(all_memories, promoted_sources, who))
         report["health"] = self.health(full=False).summary
         return report
+
+    def _lesson_report(self, memories: list[Memory], promoted_sources: set[str], who: Caller) -> dict[str, Any]:
+        """``consolidate(lessons=True)``'s lesson keys (FR-004, FR-005, D9)."""
+        settings, now = self._settings, datetime.now(UTC)
+        preview_len = settings.preview_length
+        live = [m for m in memories if m.lesson is not None and not m.retired() and who.can_see(m)]
+        unpromoted = [
+            m
+            for m in live
+            if m.lesson is not None
+            and m.lesson.decision == DECISION_ACCEPTED
+            and m.tier == MemoryTier.SHORT_TERM
+            and m.ref_id not in promoted_sources
+        ]
+        current = [m for m in live if not lesson_past_expiry(m, now)]
+        minimum = settings.lesson_promote_min_confidence
+        candidates = [
+            m
+            for m in unpromoted
+            if m.lesson is not None
+            and m.lesson.confidence is not None
+            and m.lesson.confidence >= minimum
+            and not lesson_past_expiry(m, now)
+        ]
+        candidates.sort(key=lambda m: (-_lesson_confidence(m), m.ref_id))  # the most confident first
+        horizon = now + timedelta(days=settings.lesson_purge_warning_days)
+        purge_soon: list[dict[str, Any]] = []
+        for m in unpromoted:  # computed as the purge computes it, so one already hidden by expires_at is listed too
+            ttl = effective_ttl_days(m.type, m.access_count, settings, tier=m.tier)
+            assert ttl is not None  # a short-term lesson always has MEMKERNEL_LESSON_TTL_DAYS
+            anchor = max(m.timestamp, m.last_accessed) if m.last_accessed is not None else m.timestamp
+            purge_at = anchor + timedelta(days=ttl)
+            if purge_at <= horizon:
+                purge_soon.append(
+                    {"ref_id": m.ref_id, "purge_at": purge_at.isoformat(), "preview": m.content[:preview_len]}
+                )
+        purge_soon.sort(key=lambda item: (item["purge_at"], item["ref_id"]))
+        overlaps, truncated = self._lesson_overlaps(current)
+        return {
+            "lesson_candidates": [
+                {
+                    "ref_id": m.ref_id,
+                    "preview": m.content[:preview_len],
+                    "lesson": m.lesson.model_dump(mode="json") if m.lesson is not None else None,
+                }
+                for m in candidates
+            ],
+            "lesson_overlaps": [
+                {"ref_ids": [first, second], "similarity": round(score, 4)} for first, second, score in overlaps
+            ],
+            "lesson_overlaps_truncated": truncated,
+            "lesson_purge_soon": purge_soon,
+        }
+
+    def _lesson_overlaps(self, lessons: list[Memory]) -> tuple[list[tuple[str, str, float]], bool]:
+        """FR-004: pairs of the given lessons with the same component and the same repo (or both without one) whose
+        content embeddings' cosine is at or above the threshold, each once as ``(first, second, score)`` with
+        ``first < second``; pairs linked by ``supersedes`` or ``promoted_from`` are left out. Only the
+        ``lesson_overlap_scan_limit`` most recent lessons are compared; the flag says when there were more."""
+        ordered = sorted(lessons, key=lambda m: (m.timestamp, m.ref_id), reverse=True)
+        limit = self._settings.lesson_overlap_scan_limit
+        scan, truncated = ordered[:limit], len(ordered) > limit
+        if len(scan) < 2:
+            return [], truncated
+        by_id = {m.ref_id: m for m in scan}
+        linked = {frozenset((m.ref_id, ref)) for m in scan for ref in (m.supersedes, m.promoted_from) if ref}
+        threshold = self._settings.lesson_overlap_threshold
+        counts: dict[str, int] = {}
+        pairs: dict[frozenset[str], float] = {}
+        for memory, embedding in zip(scan, self._embedding.embed([m.content for m in scan]), strict=True):
+            assert memory.lesson is not None  # every record in ``lessons`` carries one
+            component = memory.lesson.component
+            where = {"$and": [{"type": MemoryType.LESSON.value}, {LESSON_COMPONENT_KEY: component}]}
+            if component not in counts:  # the whole component's neighbourhood, so the check is complete in the scan
+                counts[component] = max(2, self._vector_store.count(where=where))
+            for hit in self._vector_store.search_dense(embedding, counts[component], where):
+                other = by_id.get(hit.ref_id)
+                if other is None or other.ref_id == memory.ref_id or hit.score < threshold or other.lesson is None:
+                    continue
+                key = frozenset((memory.ref_id, other.ref_id))
+                if other.lesson.repo != memory.lesson.repo or key in linked:
+                    continue
+                pairs[key] = max(pairs.get(key, 0.0), hit.score)
+        return sorted((min(k), max(k), score) for k, score in pairs.items()), truncated
 
     # ------------------------------------------------------------------
     # Store health (0.4) — read-only
@@ -1732,6 +1999,7 @@ class MemoryService:
             m
             for m in records
             if m.tier == MemoryTier.LONG_TERM
+            and m.type != MemoryType.LESSON  # memkernel-0-19 FR-011: overlap between lessons is the lesson report's
             and not m.retired()
             and not _is_document_part(m)
             and not _is_code_chunk(m, referenced)

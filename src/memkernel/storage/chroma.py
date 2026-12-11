@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 import chromadb
 from chromadb.config import DEFAULT_DATABASE, DEFAULT_TENANT
 
+from memkernel.core.lessons import lesson_from_metadata
 from memkernel.core.models import (
     CODE_CHUNK_KEY,
     DEFAULT_IMPORTANCE,
@@ -210,6 +211,7 @@ def _memory_from_chroma(
         hash_scheme=str(meta.get(HASH_SCHEME_KEY) or HASH_SCHEME_RAW),
         withdrawn_reason=str(meta[WITHDRAWN_REASON_KEY]) if meta.get(WITHDRAWN_REASON_KEY) else None,
         withdrawn_at=datetime.fromisoformat(str(meta[WITHDRAWN_AT_KEY])) if meta.get(WITHDRAWN_AT_KEY) else None,
+        lesson=lesson_from_metadata(meta) if memory_type == MemoryType.LESSON else None,
     )
 
 

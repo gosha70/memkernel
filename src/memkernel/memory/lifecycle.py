@@ -76,6 +76,19 @@ def memory_is_expired(memory: Memory, settings: MemKernelSettings) -> bool:
     )
 
 
+def lesson_past_expiry(memory: Memory, now: datetime | None = None) -> bool:
+    """True for a lesson whose own ``expires_at`` is ``now`` (default: the current UTC time) or earlier
+    (memkernel-0-19-experience-library D5). It hides the lesson; it never makes the purge delete it."""
+    expires = memory.lesson.expires_at if memory.lesson is not None else None
+    return expires is not None and expires <= (now or datetime.now(UTC))
+
+
+def hidden_as_expired(memory: Memory, settings: MemKernelSettings, now: datetime | None = None) -> bool:
+    """True when ``recall`` and the context diff treat ``memory`` as expired: past its retention window, or a lesson
+    past its ``expires_at`` (D5). The purge, health and the checkpoint list read :func:`memory_is_expired` only."""
+    return lesson_past_expiry(memory, now) or memory_is_expired(memory, settings)
+
+
 def recency_score(
     memory_type: MemoryType,
     timestamp: datetime,
