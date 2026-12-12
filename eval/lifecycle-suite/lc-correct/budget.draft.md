@@ -11,6 +11,7 @@ calls no model. The curators and the governed import run wiki-studio and memkern
 
 | Step | Chains | Arms | Runs per chain per arm | Sessions |
 |---|---|---|---|---|
+| `CLAUDE.md` check (#168 step 2) | — | `claude_md` | — | 2: one isolated pair (`vm.sh claude-md-check`), not per chain |
 | Calibration | 12 | 2 (`bare`, `informed`) | `R_cal` (Owner) | 12 × 2 × R_cal × 2 = 48 × R_cal |
 | Measured run | Q qualified (at most 12) | 6 (D2 with the oracle) | `R` (Owner; the preregistration draft proposes 3) | Q × 6 × R × 2 = 12 × Q × R |
 
@@ -32,4 +33,5 @@ sessions. If the budget rules `claude_md` out (D2), the measured run has 5 arms,
 
 ## Not in this draft
 
-The model, prices, `R_cal`, `R` and the spend limit: these are the owner's.
+The model, prices, `R_cal`, `R` and the spend limit: these are the owner's. The preregistration draft lists every
+decision left, under "Decisions left to the owner".

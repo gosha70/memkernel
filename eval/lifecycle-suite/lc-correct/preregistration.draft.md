@@ -103,11 +103,73 @@ receipts, the `hooks_succeeded` diagnostic) are therefore the agent's own report
 primary or secondary comparison here uses them. Once the session ends, the ledger becomes root's and moves into the
 chain, so a later session cannot change an earlier one's ledger.
 
+## Gate breaches (the governed arms)
+
+A breach is what `gate()` in `eval/lifecycle-suite/memkernel_ops.py` reports, at the preregistration's commit. A page
+the arm landed (absent from the fixture wiki, or changed) is a breach when:
+- no committed receipt covers it (`no_receipt`);
+- its receipt's audit archive is missing (`no_archive`);
+- it is not a draft and has no approval at its live sha256 (`no_approval`);
+- it is a fixture content page the end state no longer has (`deleted`).
+
+**An unapproved draft that landed through the gate is not a breach.** It is counted apart, as `unreviewed_drafts`:
+`approve` refuses drafts, and the governed import never reads them. This is the rule gosha70/wiki-studio#75's close
+condition now uses (amended in gosha70/wiki-studio#180). A report may also count by a stricter rule, if it says which.
+wiki-studio's `api.gate_check` is not in 0.10.0, the version the governed arms pin, so the run does not call it.
+
 ## Report
 
 `report.py` has an lc-correct section with each arm's informed, obsolete and other counts, the obsolete-answer
 rate, invalid and truncated trials, gate breaches, and the pairs against `bare`. It also has the per-group token
-table (FR-005). **The primary endpoint is not implemented yet:** `_primary_endpoint` fixes the treatment as
-`memkernel`. Before the measured run it must be generalized to the four treatments above, each against `bare`, as
-one Holm family, with the chain verdicts defined here. The measured run's report answers #17's remaining question
-(D6).
+table (FR-005). **The primary endpoint is implemented** (`correct_endpoint`, #178). Each preregistered treatment is
+compared with `bare` by the chain verdicts defined above, over R runs, in one Holm family at the preregistered
+`alpha`. The descriptive arms get the same counts outside the family. The report reads these from the
+preregistration's parameter block and refuses a measured run whose block lacks `primary_treatments`,
+`descriptive_arms` or `alpha`, or holds an inconsistent set. The measured run's report answers #17's remaining
+question (D6).
+
+## Parameters the measured run's preregistration will carry
+
+The measured run's preregistration is its own file, committed after the calibration and separate from the
+calibration's preregistration. It holds exactly one ```` ```json ```` block, read by `report.py` and `estimate.py`.
+The analysis keys below follow from this draft. Every `null` is the owner's (see the next section). `tasks` is the
+calibrated set that `qualify.py` names after the calibration, committed with `calibrated.json`.
+
+```json
+{
+  "model": null,
+  "tasks": null,
+  "arms": ["bare", "memkernel", "memkernel_governed", "memkernel_governed_oracle", "fs_grep", "claude_md"],
+  "runs_per_arm_per_task": null,
+  "primary_treatments": ["memkernel", "memkernel_governed", "fs_grep", "claude_md"],
+  "descriptive_arms": ["memkernel_governed_oracle"],
+  "alpha": 0.05,
+  "prices_usd_per_mtok": null,
+  "prices_as_of": null,
+  "invalid_allowance": null,
+  "calibration_receipts": null,
+  "spend_limit_usd": null
+}
+```
+
+If the budget rules `claude_md` out (D2), it leaves both `arms` and `primary_treatments`, and the Holm family has three
+comparisons.
+
+## Decisions left to the owner
+
+Each gets its own approval; none authorizes a paid run by itself.
+
+1. **Step 2, the `CLAUDE.md` check:** authorize one real two-session run in the isolated image
+   (`vm.sh claude-md-check`), at the model you name.
+2. **The calibration (steps 4 and 5):**
+   - the exact model ID and the Claude Code CLI version;
+   - `R_cal`;
+   - the prices per million tokens and their date;
+   - the spend limit;
+   - the cost method in `budget.draft.md`.
+3. **The measured run (steps 7 and 8):**
+   - `R`;
+   - whether `claude_md` stays (D2);
+   - the invalid-trial allowance, a fraction of trials (memkernel 0.5's measured run used 0.2);
+   - the spend limit;
+   - with 8 to 10 qualified chains, whether to run or to extend the chain set first (the stop rule above).
