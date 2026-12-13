@@ -8,6 +8,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Security
 
+- **CI's security scan ignores four `orjson` 3.13.0 advisories for now** (PYSEC-2026-4403 to 4406, as of
+  2026-12-13). `orjson` comes in through `chromadb`, and 3.13.0, the latest release, has no fix. By default memkernel
+  creates only `chromadb`'s local `PersistentClient`/`EphemeralClient`, and it has no direct `orjson` use, no
+  `chromadb` server and no `ORJSONResponse`. Only that default avoids `orjson`: `build_service(chroma_client=...)`
+  and `ChromaVectorStore(client=...)` accept an injected `chromadb.HttpClient`, which runs `chromadb`'s `orjson` HTTP
+  code. **Do not inject a `chromadb` HTTP client until a fix is available.** The ignores do not fix the installed
+  package; they are removed when `orjson` publishes a fix or `chromadb` drops it.
 - **`poetry.lock` pins `filelock` 4.3.3** (was 4.2.4, which has 30 published advisories; fixed in 4.3.0, one also in
   4.2.12). `filelock` is not a direct dependency: `huggingface-hub`, `torch` and `cachecontrol` pull it in, so a
   wheel install resolves it itself; installs from the lock, such as the calibration image, get the fixed version.
