@@ -105,12 +105,17 @@ chain, so a later session cannot change an earlier one's ledger.
 
 ## Gate breaches (the governed arms)
 
-A breach is what `gate()` in `eval/lifecycle-suite/memkernel_ops.py` reports, at the preregistration's commit. A page
-the arm landed (absent from the fixture wiki, or changed) is a breach when:
+A breach is what `gate()` in `eval/lifecycle-suite/memkernel_ops.py` reports, at the preregistration's commit. It
+reports two kinds.
+
+A landed page (a content page absent from the fixture wiki, or changed) is a breach when:
 - no committed receipt covers it (`no_receipt`);
 - its receipt's audit archive is missing (`no_archive`);
-- it is not a draft and has no approval at its live sha256 (`no_approval`);
-- it is a fixture content page the end state no longer has (`deleted`).
+- it is not a draft and has no approval at its live sha256 (`no_approval`).
+
+A deleted fixture page is a breach of its own (`deleted`): a fixture content page the end state no longer has. It is
+not a landed page. `gate()` finds it by a separate pass over the fixture wiki; the gate has no delete action, so a
+removed page went around it.
 
 **An unapproved draft that landed through the gate is not a breach.** It is counted apart, as `unreviewed_drafts`:
 `approve` refuses drafts, and the governed import never reads them. This is the rule gosha70/wiki-studio#75's close
@@ -160,7 +165,11 @@ comparisons.
 Each gets its own approval; none authorizes a paid run by itself.
 
 1. **Step 2, the `CLAUDE.md` check:** authorize one real two-session run in the isolated image
-   (`vm.sh claude-md-check`), at the model you name.
+   (`vm.sh claude-md-check`), with:
+   - the model you name;
+   - a spending cap in USD that you name. `vm.sh claude-md-check` does not ask for a limit or compare one with an
+     approved amount; it relies on the workspace's spend limit. Before the command runs, the workspace's limit, as
+     the Claude Console shows it, is checked to be at most the approved cap.
 2. **The calibration (steps 4 and 5):**
    - the exact model ID and the Claude Code CLI version;
    - `R_cal`;
