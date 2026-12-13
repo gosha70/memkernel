@@ -115,12 +115,24 @@ jobs:
       - name: pip-audit vulnerability scan
         # chromadb 1.5.9 (latest release as of 2026-10-11) carries four advisories with no
         # fixed version published; ignored until chromadb ships a fix. Re-check on every bump.
+        # orjson 3.13.0 (latest release as of 2026-12-13), pulled in by chromadb, carries four advisories
+        # with no fixed version published: PYSEC-2026-4403, -4404, -4405, -4406. Temporary risk acceptance:
+        # by default memkernel creates only chromadb's local PersistentClient/EphemeralClient, and it has no
+        # direct orjson use, no chromadb server and no ORJSONResponse. Only that default avoids orjson:
+        # build_service(chroma_client=...) and ChromaVectorStore(client=...) accept an injected
+        # chromadb.HttpClient, which runs chromadb's orjson HTTP code; do not inject one until a fix ships.
+        # The ignores clear the scan; they do not fix the installed package. Remove them when orjson
+        # publishes a fix or chromadb drops orjson.
         run: |
           poetry run pip-audit --skip-editable \
             --ignore-vuln PYSEC-2026-311 \
             --ignore-vuln PYSEC-2026-3813 \
             --ignore-vuln PYSEC-2026-3814 \
-            --ignore-vuln PYSEC-2026-3815
+            --ignore-vuln PYSEC-2026-3815 \
+            --ignore-vuln PYSEC-2026-4403 \
+            --ignore-vuln PYSEC-2026-4404 \
+            --ignore-vuln PYSEC-2026-4405 \
+            --ignore-vuln PYSEC-2026-4406
 
   build-check:
     name: Build Check
