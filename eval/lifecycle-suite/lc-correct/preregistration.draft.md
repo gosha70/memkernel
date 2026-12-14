@@ -29,13 +29,13 @@ Every prompt is in the chain's `task.json`, recorded here by the task directory'
 - **Calibration first:** every chain runs with `bare` and `informed` only (decision B3), graded.
   `qualify.py --receipts <calibration receipts> --runs <R_cal> --out calibrated.json` decides which chains enter the
   measured set.
+  A chain enters only if every valid `bare` trial misses Y and every valid `informed` trial answers it.
 - **The calibration's preregistration:** its own committed file, `lc-correct/calibration-preregistration.md`, named
   by `lc-correct/CALIBRATION_PREREG_COMMIT`. `vm.sh calibrate-lc-correct` runs only from it. The commit it names
   must add only that file to the image's commit. Its one ```` ```json ```` block names `model`,
   `claude_code_version`, `tasks` (every lc-correct chain, as `qualify.py` requires), `arms` (`bare` and `informed`),
   `runs_per_arm_per_task` (`R_cal`) and `spend_limit_usd`. Before the key is used, `run.sh` refuses an image whose
   Claude Code version differs, or a Console limit other than `spend_limit_usd`.
-  A chain enters only if every valid `bare` trial misses Y and every valid `informed` trial answers it.
 - **Freezing:** the calibrated set, `calibrated.json` and the receipts' sha256 are committed before the measured run.
 - **Too few chains:** if calibration leaves too few chains for the difference named below, the measured run is not
   paid for. The chain set is extended first (D7).
