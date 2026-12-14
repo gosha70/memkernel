@@ -898,3 +898,75 @@ def test_measure_warns_when_the_announcement_was_edited_after_posting(tmp_path: 
     result = _run_measure(env, repo, freeze)
     assert "posted 2026-11-01T09:00:00Z, last edited 2026-11-02T08:00:00Z" in result.stdout
     assert "WARNING: the #17 comment was edited after it was posted" in result.stderr
+
+
+def _calibration_prereg_checkout(tmp_path: Path, *, extra: str | None = None) -> tuple[Path, str, str]:
+    """The freeze, then a commit adding lc-correct/calibration-preregistration.md (plus ``extra``), then the marker."""
+    repo = _wiring_checkout(tmp_path)
+    freeze = _head(repo)
+    (repo / "lc-correct").mkdir()
+    (repo / "lc-correct" / "calibration-preregistration.md").write_text(
+        "# Calibration\n\n```json\n{}\n```\n", encoding="utf-8"
+    )
+    if extra:
+        (repo / extra).write_text("not allowed with the preregistration\n", encoding="utf-8")
+    _commit(repo)
+    prereg = _head(repo)
+    (repo / "lc-correct" / "CALIBRATION_PREREG_COMMIT").write_text(prereg + "\n", encoding="utf-8")
+    _commit(repo)
+    return repo, freeze, prereg
+
+
+def _run_calibrate_lc_correct(env: dict[str, str], repo: Path, image_commit: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["bash", str(repo / "calibration" / "vm.sh"), "calibrate-lc-correct"],
+        env={**env, "HOME": str(repo.parent), "STUB_CODE_SHA": image_commit},
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="the calibration reads its preregistration from a git commit")
+def test_calibrate_lc_correct_copies_the_preregistration_its_marker_names(tmp_path: Path) -> None:
+    """#168 step 5: the calibration is the preregistered one, frozen like the measured run (no #17 announcement)."""
+    env = _load_env(tmp_path, selected=IMAGE_ID)
+    _host_block(env)
+    repo, freeze, prereg = _calibration_prereg_checkout(tmp_path)
+    result = _run_calibrate_lc_correct(
+        env, repo, freeze
+    )  # goes on to ask for the confirmation, which a test cannot type
+    assert f"image code: {freeze}" in result.stdout
+    assert f"calibration preregistration: commit {prereg}, sha256 " in result.stdout
+    copied = Path(env["STUB_GUEST_HOME"]) / "prereg" / "calibration-preregistration.md"
+    source = repo / "lc-correct" / "calibration-preregistration.md"
+    assert copied.read_text(encoding="utf-8") == source.read_text(encoding="utf-8")
+    assert "20 of 20 probe(s) blocked" in result.stdout  # the host block is proven before any prompt
+    assert "API key" not in result.stdout + result.stderr  # not started: the confirmation was never typed
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="the calibration reads its preregistration from a git commit")
+@pytest.mark.parametrize(
+    ("case", "message"),
+    [
+        ("no-marker", "no lc-correct/CALIBRATION_PREREG_COMMIT at this checkout's HEAD"),
+        ("extra-file", "must differ from the image's commit"),
+        ("not-descendant", "does not descend from the image's commit"),
+        ("unknown-image", "is not in this checkout"),
+    ],
+)
+def test_calibrate_lc_correct_refuses_anything_but_the_preregistered_run(
+    tmp_path: Path, case: str, message: str
+) -> None:
+    env = _load_env(tmp_path, selected=IMAGE_ID)
+    repo, freeze, _ = _calibration_prereg_checkout(tmp_path, extra="notes.md" if case == "extra-file" else None)
+    image_commit = {"not-descendant": _head(repo), "unknown-image": "0" * 40}.get(case, freeze)
+    if case == "no-marker":
+        (repo / "lc-correct" / "CALIBRATION_PREREG_COMMIT").unlink()
+        _commit(repo)
+    result = _run_calibrate_lc_correct(env, repo, image_commit)
+    assert result.returncode == 1 and message in result.stderr
+    assert not (Path(env["STUB_GUEST_HOME"]) / "prereg").exists()
+    log = Path(env["STUB_DOCKER_LOG"])
+    assert "/prereg:ro" not in (log.read_text(encoding="utf-8") if log.exists() else "")

@@ -27,7 +27,14 @@ The 12 `lc-correct` chains under `eval/lifecycle-suite/tasks/lc-correct-*`, six 
 Every prompt is in the chain's `task.json`, recorded here by the task directory's hash at the preregistration commit.
 
 - **Calibration first:** every chain runs with `bare` and `informed` only (decision B3), graded.
-  `qualify.py --receipts <calibration receipts> --out calibrated.json` decides which chains enter the measured set.
+  `qualify.py --receipts <calibration receipts> --runs <R_cal> --out calibrated.json` decides which chains enter the
+  measured set.
+- **The calibration's preregistration:** its own committed file, `lc-correct/calibration-preregistration.md`, named
+  by `lc-correct/CALIBRATION_PREREG_COMMIT`. `vm.sh calibrate-lc-correct` runs only from it. The commit it names
+  must add only that file to the image's commit. Its one ```` ```json ```` block names `model`,
+  `claude_code_version`, `tasks` (every lc-correct chain, as `qualify.py` requires), `arms` (`bare` and `informed`),
+  `runs_per_arm_per_task` (`R_cal`) and `spend_limit_usd`. Before the key is used, `run.sh` refuses an image whose
+  Claude Code version differs, or a Console limit other than `spend_limit_usd`.
   A chain enters only if every valid `bare` trial misses Y and every valid `informed` trial answers it.
 - **Freezing:** the calibrated set, `calibrated.json` and the receipts' sha256 are committed before the measured run.
 - **Too few chains:** if calibration leaves too few chains for the difference named below, the measured run is not
@@ -83,9 +90,13 @@ Exact two-sided p-values when every chain is non-tied:
   comparison can pass Holm's first step (7 of 7 gives p = 0.0156).
 - More runs per chain sharpen each chain's verdict but do not change these counts.
 
-**Stop rule (Owner):** with fewer than 8 qualified chains, no primary comparison can pass, so the run is not paid
-for and the chain set is extended first (D7). With 8 to 10 chains, every chain must be won, and the owner decides
-whether to run or to extend first.
+**Without `claude_md` (D2):** the family has three comparisons, so Holm's first step needs p at most 0.0167. Then 7 of
+7 chains passes (p = 0.0156), and the minimum becomes 7 chains, not 8. With 8, 9 or 10 chains, every chain must still
+be won (8 of 9 gives 0.0391), and with 11 or 12 the counts above hold.
+
+**Stop rule (Owner):** with fewer than 8 qualified chains (fewer than 7 without `claude_md`), no primary comparison can
+pass, so the run is not paid for and the chain set is extended first (D7). With 8 to 10 chains (7 to 10 without
+`claude_md`), every chain must be won, and the owner decides whether to run or to extend first.
 
 ## Exclusions
 
@@ -158,7 +169,9 @@ calibrated set that `qualify.py` names after the calibration, committed with `ca
 ```
 
 If the budget rules `claude_md` out (D2), it leaves both `arms` and `primary_treatments`, and the Holm family has three
-comparisons.
+comparisons (the stop rule's minimum becomes 7 chains). `run.sh measure` refuses a block whose analysis
+(`primary_treatments`, `descriptive_arms`, `alpha`) is missing or inconsistent before the key is used, by the check
+the report applies.
 
 ## Decisions left to the owner
 
@@ -167,11 +180,13 @@ Each gets its own approval; none authorizes a paid run by itself.
 1. **Step 2, the `CLAUDE.md` check:** authorize one real two-session run in the isolated image
    (`vm.sh claude-md-check`), with:
    - the model you name;
+   - the Claude Code version, the one the calibration will use: the check's result holds only for the version and
+     the model it ran. The image pins 2.1.288 (`calibration/Dockerfile`);
    - a spending cap in USD that you name. `vm.sh claude-md-check` does not ask for a limit or compare one with an
      approved amount; it relies on the workspace's spend limit. Before the command runs, the workspace's limit, as
      the Claude Console shows it, is checked to be at most the approved cap.
 2. **The calibration (steps 4 and 5):**
-   - the exact model ID and the Claude Code CLI version;
+   - the exact model ID and the Claude Code CLI version, the same as step 2's;
    - `R_cal`;
    - the prices per million tokens and their date;
    - the spend limit;
@@ -181,4 +196,5 @@ Each gets its own approval; none authorizes a paid run by itself.
    - whether `claude_md` stays (D2);
    - the invalid-trial allowance, a fraction of trials (memkernel 0.5's measured run used 0.2);
    - the spend limit;
-   - with 8 to 10 qualified chains, whether to run or to extend the chain set first (the stop rule above).
+   - with 8 to 10 qualified chains (7 to 10 without `claude_md`), whether to run or to extend the chain set first
+     (the stop rule above).

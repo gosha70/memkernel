@@ -20,14 +20,18 @@ sessions. If the budget rules `claude_md` out (D2), the measured run has 5 arms,
 
 ## How the cost is computed (Owner: approve the method)
 
-1. **Calibration:** its cost per chain is estimated from the 0.5 calibration receipts of `bare` on a two-session
-   group (`lc-wiki`), at the preregistered prices. The bare and informed arms have no tools beyond the base set.
-2. **Measured run:** `estimate.py` computes cost from calibration receipts. An lc-correct calibration runs only
-   `bare` and `informed` (decision B3), so it cannot measure the other arms' cost. The proposal is to price each
-   measured arm at its own mean cost per chain on `lc-wiki` in the 0.5 calibration receipts, scaled to Q × R chains.
-   The governed arms would be priced as `memkernel`, since their curator and import make no model call.
-   `estimate.py` would gain an `lc-correct` entry that reads those proxies; that change is made only once you
-   approve the method.
+The basis is 0.5's **measured** receipts (`eval/lifecycle-suite/results/measured-20261027T002737Z/receipts.jsonl`),
+which hold 25 `lc-wiki` chains per arm. The 0.5 calibration receipts hold one `lc-wiki` chain per arm, too few to
+estimate a mean from.
+
+1. **Calibration:** its cost per chain is estimated from those receipts' `bare` chains on `lc-wiki`, a two-session
+   group, at the preregistered prices. The bare and informed arms have no tools beyond the base set. The calibration
+   preregistration's `spend_limit_usd` is the limit `run.sh calibrate-lc-correct` checks the Console's against.
+2. **Measured run:** an lc-correct calibration runs only `bare` and `informed` (decision B3), so it cannot measure the
+   other arms' cost. The proposal is to price each measured arm at its own mean cost per chain on `lc-wiki` in those
+   receipts, scaled to Q × R chains. The governed arms would be priced as `memkernel`, since their curator and import
+   make no model call. `estimate.py` would gain an `lc-correct` entry that reads those proxies; that change is made
+   only once you approve the method.
 3. **Allowance and limit:** the preregistered allowance for invalid trials and the 30 percent preflight margin
    apply as in 0.5.
 

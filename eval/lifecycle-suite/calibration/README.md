@@ -81,8 +81,9 @@ Entry point modes (`run.sh`):
   `anthropic-workspace-id` header against the workspace ID. It refuses on a
   missing or different cached revision (before the key is used), a mismatch, a
   rejected key or an unwritable `/runs`.
-- **`calibrate`:** runs `preflight` again, then the runner (`--phase calibration`,
-  all seven arms, `wiki_studio` on `lc-wiki` only), then `scan_secrets.py`.
+- **`calibrate`:** the 0.5 calibration. It runs `preflight` again, then the runner (`--phase calibration`, the
+  tasks in `tasks.txt`, all seven 0.5 arms, `wiki_studio` on `lc-wiki` only, one run), then `scan_secrets.py`. It is
+  not the lc-correct calibration: that is `calibrate-lc-correct`, below.
   - The scan also runs when the runner fails, over whatever output exists. The
     exit status is the runner's, otherwise the scan's.
   - A scan hit always prints `SECRET SCAN FOUND HITS … do not commit`.
@@ -90,6 +91,14 @@ Entry point modes (`run.sh`):
     into the run.
   - The runner refuses to start unless `wiki-studio --version` reports 0.4.1, and, for a governed arm, unless the
     curator CLI and the library beside memkernel report 0.10.0.
+- **`calibrate-lc-correct`:** the lc-correct calibration (#168 step 5), as the calibration preregistration mounted
+  at `/prereg/calibration-preregistration.md` fixes it: every lc-correct chain, `bare` and `informed`, `R_cal`
+  runs, the preregistered model. Before the key is used, `estimate.py --calibration` refuses a block that does not
+  name exactly every lc-correct chain and exactly `bare` and `informed`, or lacks a positive `R_cal`; an image
+  whose `claude --version` is not the preregistered `claude_code_version`; and a spend limit other than the
+  preregistered one. Unlike `measure`, it computes no cost estimate and adds no 30 percent margin. The cost
+  method waits for the owner's approval. Then `preflight`, the runner (`--phase calibration --preregistration FILE`, so every
+  receipt names the file's sha256) and `scan_secrets.py`, as for `calibrate`.
 - **`claude-md-check`:** runs `preflight`, then two short real sessions of the `claude_md` arm, then
   `scan_secrets.py` (#168 step 2). It asks whether a session started as the runner starts one (fresh `HOME` and
   `CLAUDE_CONFIG_DIR`, `claude -p` with the arm's flags, the `agent` user) loads the workspace's `CLAUDE.md`.
@@ -290,6 +299,25 @@ freeze.
 A later VM can get the same image back with `$V create` and then
 `$V load-image ~/memkernel-calibration-image-<id>.tar.gz`, which checks the image ID.
 
+### The lc-correct calibration (#168 step 5)
+
+After the owner approves the calibration preregistration (#168 step 4), it is committed as
+`eval/lifecycle-suite/lc-correct/calibration-preregistration.md` on top of the image's commit, and that commit's
+SHA is then committed in `eval/lifecycle-suite/lc-correct/CALIBRATION_PREREG_COMMIT`. Build the image at the
+commit before the preregistration, then:
+
+```bash
+git switch main && git pull          # HEAD must hold eval/lifecycle-suite/lc-correct/CALIBRATION_PREREG_COMMIT
+caffeinate -i $V calibrate-lc-correct
+```
+
+`$V calibrate-lc-correct` refuses unless the commit the marker names adds only the calibration preregistration
+to the image's commit. It prints the commit and the file's sha256, copies the file into the VM and mounts it
+read-only. After you type `calibrate-lc-correct`, it asks for the key, the workspace ID and the workspace's spend
+limit, as for the measured run. There is no #17 announcement: that is the measured run's (SC-5). Then fetch the
+run and qualify the chains: `qualify.py --receipts <the run's receipts.jsonl> --runs <R_cal> --out
+calibrated.json`.
+
 ### The measured run (task 20)
 
 The same VM and the same image run the measured run, after the code freeze, the
@@ -320,7 +348,9 @@ Before any paid session, `run.sh measure` computes the cost estimate with
 prices, runs and allowance, and refuses when the limit you typed is not the
 preregistered one, or when the estimate plus 30 percent exceeds it (FR-016).
 The tasks, arms, runs per arm per task and model all come from the
-preregistration's parameter block; nothing else is typed. Fetch, save and
+preregistration's parameter block; nothing else is typed. For an lc-correct
+block, it first refuses a missing or inconsistent analysis (`primary_treatments`,
+`descriptive_arms`, `alpha`), by the check the report applies. Fetch, save and
 destroy as for calibration.
 
 ## 4. Run it with Docker directly (Linux host or cloud VM)

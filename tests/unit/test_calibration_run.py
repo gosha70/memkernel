@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -391,3 +392,122 @@ def test_the_claude_md_check_runs_preflight_then_the_check_and_the_scan(tmp_path
     assert completed.returncode == 1 and any(
         line.startswith("scan ") and line.endswith("failed-check") for line in lines
     )
+
+
+# The lc-correct calibration (#168 step 5): the calibration preregistration fixes the run, and everything it fixes is
+# checked before the key is used.
+
+CORRECT_TASKS = sorted(p.name for p in (SUITE_DIR / "tasks").iterdir() if p.name.startswith("lc-correct-"))
+
+
+def _calibration_setup(tmp_path: Path, *, limit: float = 50, **changes: Any) -> dict[str, str]:
+    env = _setup(tmp_path)
+    suite = Path(env["CALIBRATION_SUITE_DIR"])
+    for name in ("estimate.py", "records.py"):
+        shutil.copy(SUITE_DIR / name, suite / name)
+    for task in CORRECT_TASKS:  # the chains the preregistration must name, all of them
+        (suite / "tasks" / task).mkdir(parents=True)
+    (suite / "runner.py").write_text(  # logs its arguments, so the test sees what the preregistration fixed
+        "import os, sys\n"
+        "open(os.environ['STUB_LOG'], 'a').write('runner ' + ' '.join(sys.argv[1:]) + '\\n')\n"
+        "root, run_id = sys.argv[sys.argv.index('--run-root') + 1], sys.argv[sys.argv.index('--run-id') + 1]\n"
+        "os.makedirs(os.path.join(root, run_id))\n"
+        "sys.exit(0)\n",
+        encoding="utf-8",
+    )
+    parameters: dict[str, Any] = {
+        "model": "claude-sonnet-5-5",
+        "claude_code_version": "2.1.288",  # what the stub claude reports, as the image's does
+        "tasks": CORRECT_TASKS,
+        "arms": ["bare", "informed"],
+        "runs_per_arm_per_task": 3,
+        "spend_limit_usd": limit,
+    }
+    parameters.update(changes)
+    parameters = {key: value for key, value in parameters.items() if value is not None}
+    preregistration = tmp_path / "calibration-preregistration.md"
+    preregistration.write_text(f"# Calibration\n\n```json\n{json.dumps(parameters)}\n```\n", encoding="utf-8")
+    env.update(
+        CALIBRATION_RUN_ID="calibration-probe",
+        CALIBRATION_PREREGISTRATION=str(preregistration),
+        MEASURED_SPEND_LIMIT=str(limit),
+    )
+    return env
+
+
+def _calibrate_lc_correct(env: dict[str, str]) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+    completed = subprocess.run(
+        ["bash", str(RUN_SH), "calibrate-lc-correct"], env=env, capture_output=True, text=True, timeout=60, check=False
+    )
+    log = Path(env["STUB_LOG"])
+    return completed, log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+
+
+def test_the_lc_correct_calibration_is_the_one_its_preregistration_fixes(tmp_path: Path) -> None:
+    env = _calibration_setup(tmp_path)
+    completed, calls = _calibrate_lc_correct(env)
+    assert completed.returncode == 0, completed.stderr
+    assert "calibration preregistration: " in completed.stdout and "model: claude-sonnet-5-5" in completed.stdout
+    runner = next(call for call in calls if call.startswith("runner "))
+    assert f"--phase calibration --preregistration {env['CALIBRATION_PREREGISTRATION']}" in runner
+    assert "--runs 3 --model claude-sonnet-5-5" in runner and runner.count("--task ") == len(CORRECT_TASKS) == 12
+    assert runner.count("--arm ") == 2 and "--arm bare" in runner and "--arm informed" in runner
+    assert _scanned(calls) and "calibration output: " in completed.stdout
+
+
+@pytest.mark.parametrize(
+    ("changes", "entered", "message"),
+    [
+        ({"claude_code_version": "2.1.300"}, None, "runs Claude Code 2.1.288, not the preregistered 2.1.300"),
+        ({}, "100", "the limit entered, $100.00, is not the preregistered $50.00"),
+        ({"tasks": CORRECT_TASKS[1:]}, None, "tasks must name every lc-correct chain once (12 in the suite)"),
+        ({"tasks": [*CORRECT_TASKS[1:], CORRECT_TASKS[1]]}, None, "tasks must name every lc-correct chain once"),
+        ({"arms": ["bare", "memkernel"]}, None, "arms must be exactly bare, informed"),
+        ({"runs_per_arm_per_task": 0}, None, "runs_per_arm_per_task (R_cal) must be a positive integer"),
+        ({"claude_code_version": None}, None, "lack: claude_code_version"),
+    ],
+)
+def test_the_lc_correct_calibration_is_refused_before_the_key(
+    tmp_path: Path, changes: dict[str, Any], entered: str | None, message: str
+) -> None:
+    env = _calibration_setup(tmp_path, **changes)
+    if entered is not None:
+        env["MEASURED_SPEND_LIMIT"] = entered
+    completed, calls = _calibrate_lc_correct(env)
+    assert completed.returncode != 0 and message in completed.stderr
+    assert "refused before any paid session" in completed.stderr
+    assert not any(call.startswith("runner") for call in calls)
+    assert not Path(env["STUB_CURL_LOG"]).exists()  # the key was never used
+
+
+def test_no_calibration_preregistration_no_lc_correct_calibration(tmp_path: Path) -> None:
+    env = _calibration_setup(tmp_path)
+    env["CALIBRATION_PREREGISTRATION"] = str(tmp_path / "missing.md")
+    completed, calls = _calibrate_lc_correct(env)
+    assert completed.returncode != 0 and "no calibration preregistration" in completed.stderr
+    assert calls == [] and not Path(env["STUB_CURL_LOG"]).exists()
+
+
+@pytest.mark.parametrize(
+    ("analysis", "message"),
+    [
+        ({}, "the preregistration's parameters lack: primary_treatments, descriptive_arms, alpha"),
+        (
+            {"primary_treatments": ["bare"], "descriptive_arms": [], "alpha": 0.05},
+            "primary_treatments may not include the negative control bare",
+        ),
+    ],
+)
+def test_a_measured_lc_correct_run_without_its_analysis_is_refused_before_the_key(
+    tmp_path: Path, analysis: dict[str, Any], message: str
+) -> None:
+    """The #186 review: report.py refuses such a block, so the run must not be paid for in the first place."""
+    env = _measure_setup(tmp_path)
+    preregistration = Path(env["MEASURED_PREREGISTRATION"])
+    text = preregistration.read_text(encoding="utf-8")
+    block = json.loads(text.split("```json\n")[1].split("```")[0])
+    block.update(tasks=CORRECT_TASKS, arms=["bare", "memkernel"], **analysis)
+    preregistration.write_text(f"# Preregistration\n\n```json\n{json.dumps(block)}\n```\n", encoding="utf-8")
+    completed, calls = _measure(env)
+    assert completed.returncode != 0 and message in completed.stderr
+    assert calls == [] and not Path(env["STUB_CURL_LOG"]).exists()  # the key was never used
