@@ -9,7 +9,11 @@
 #   vm.sh build [SHA]       clone the public repo at SHA (default: this checkout's HEAD) in the VM, build the image
 #   vm.sh demo              the credential-free demonstration, in the VM
 #   vm.sh preflight         ask for the key and workspace ID (hidden), check them; spends nothing
-#   vm.sh calibrate         ask again, then the paid calibration run
+#   vm.sh calibrate         ask again, then the paid 0.5 calibration run (not the lc-correct one)
+#   vm.sh calibrate-lc-correct  the paid lc-correct calibration (#168 step 5): copies the calibration
+#                           preregistration that lc-correct/CALIBRATION_PREREG_COMMIT (at this checkout's HEAD)
+#                           names, refused unless that commit adds only it to the image's commit; asks for the
+#                           key, workspace ID and spend limit
 #   vm.sh claude-md-check   ask again, then the paid CLAUDE.md check (#168 step 2): two short sessions
 #   vm.sh measure URL       the paid measured run: copies the preregistration that PREREG_COMMIT (at this
 #                           checkout's HEAD) names, refused unless that commit adds only it to the image's
@@ -276,15 +280,56 @@ read_secrets() {  # prints the key and the workspace ID on two lines, for the VM
   printf '%s\n%s\n' "$key" "$workspace"
 }
 
-read_limit() {  # the workspace's spend limit as the Console shows it, for the measured run's cost check
+read_limit() {  # the workspace's spend limit as the Console shows it, for the paid runs' limit check
   local limit
   read -r -p "Workspace spend limit in USD, as the Claude Console shows it (for example 150): " limit </dev/tty
   [[ "$limit" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "vm.sh: the spend limit must be a number of dollars" >&2; exit 1; }
   printf '%s\n' "$limit"
 }
 
-run_container() {  # $1 = run.sh mode, $2 = extra docker flags; on stdin: key, workspace ID, then for measure the
-                   # spend limit and the #17 announcement (URL and posting time)
+# The preregistered run's file (FR-016, FR-017): the commit that $1 (a file under eval/lifecycle-suite, at this
+# checkout's HEAD) names must descend from the image's commit, the code freeze, and add only $2 to it. Copies $2 from
+# that commit into a staging directory and sets tag, code, prereg_commit, staged and digest. $3 names the run.
+stage_preregistration() {
+  local suite prefix marker prereg_path changed commit
+  tag=$(selected_image)
+  suite=$(cd "$(dirname "$0")/.." && pwd)
+  prefix=$(git -C "$suite" rev-parse --show-prefix) || { echo "vm.sh: $suite is not in a git checkout" >&2; exit 1; }
+  marker="${prefix}$1" prereg_path="${prefix}$2"
+  prereg_commit=$(git -C "$suite" show "HEAD:$marker" 2>/dev/null | tr -d '[:space:]') || prereg_commit=
+  if [ -z "$prereg_commit" ]; then
+    echo "vm.sh: no $marker at this checkout's HEAD; $3 needs the preregistration commit" >&2
+    exit 1
+  fi
+  code=$(in_vm "docker run --rm --entrypoint sh '$tag' -c 'echo \$CODE_SHA'")
+  for commit in "$code" "$prereg_commit"; do
+    if ! git -C "$suite" cat-file -e "$commit^{commit}" 2>/dev/null; then
+      echo "vm.sh: commit '$commit' is not in this checkout (git fetch?)" >&2
+      exit 1
+    fi
+  done
+  if ! git -C "$suite" merge-base --is-ancestor "$code" "$prereg_commit"; then
+    echo "vm.sh: the preregistration commit $prereg_commit does not descend from the image's commit $code" >&2
+    exit 1
+  fi
+  changed=$(git -C "$suite" diff --name-only "$code" "$prereg_commit")
+  if [ "$changed" != "$prereg_path" ]; then
+    echo "vm.sh: the preregistration commit must differ from the image's commit $code by $prereg_path only:" >&2
+    printf '%s\n' "${changed:-(nothing)}" >&2
+    exit 1
+  fi
+  staged=$(mktemp -d)
+  trap 'rm -rf "$staged"' EXIT
+  chmod 755 "$staged"   # readable by the container user (uid 1000), as for wiring
+  git -C "$suite" show "$prereg_commit:$prereg_path" > "$staged/$(basename "$2")"
+  echo "image: $(selected_tag)"
+  echo "image id: $tag"
+  echo "image code: $code"
+  digest=$(shasum -a 256 "$staged/$(basename "$2")" | cut -d' ' -f1)
+}
+
+run_container() {  # $1 = run.sh mode, $2 = extra docker flags; on stdin: key, workspace ID, then for measure and
+                   # calibrate-lc-correct the spend limit, and for measure the #17 announcement (URL and posting time)
   local tag
   tag=$(selected_image)
   limactl shell --workdir / "$vm" -- bash -lc "
@@ -528,6 +573,19 @@ case "${1:-}" in
     [ "$answer" = calibrate ] || { echo "vm.sh: not started" >&2; exit 1; }
     read_secrets | run_container calibrate
     ;;
+  calibrate-lc-correct)
+    stage_preregistration lc-correct/CALIBRATION_PREREG_COMMIT lc-correct/calibration-preregistration.md \
+      "the lc-correct calibration"
+    echo "calibration preregistration: commit $prereg_commit, sha256 $digest"
+    require_host_block
+    in_vm "rm -rf ~/prereg"
+    limactl copy -r "$staged" "$vm:prereg"
+    in_vm "chmod -R a+rX ~/prereg"
+    echo "This is the paid lc-correct calibration, capped by the workspace's spend limit. Keep the Mac awake."
+    read -r -p "Type 'calibrate-lc-correct' to start: " answer </dev/tty
+    [ "$answer" = calibrate-lc-correct ] || { echo "vm.sh: not started" >&2; exit 1; }
+    { read_secrets; read_limit; } | run_container calibrate-lc-correct "-v \$HOME/prereg:/prereg:ro"
+    ;;
   claude-md-check)
     require_host_block
     echo "This is a paid check: two short sessions of the claude_md arm on the dedicated workspace's key (#168 step 2)."
@@ -545,40 +603,7 @@ case "${1:-}" in
       exit 1
     fi
     comment_id=${BASH_REMATCH[1]}
-    tag=$(selected_image)
-    suite=$(cd "$(dirname "$0")/.." && pwd)
-    prefix=$(git -C "$suite" rev-parse --show-prefix) || { echo "vm.sh: $suite is not in a git checkout" >&2; exit 1; }
-    marker="${prefix}PREREG_COMMIT" prereg_path="${prefix}preregistration.md"
-    prereg_commit=$(git -C "$suite" show "HEAD:$marker" 2>/dev/null | tr -d '[:space:]') || prereg_commit=
-    if [ -z "$prereg_commit" ]; then
-      echo "vm.sh: no $marker at this checkout's HEAD; the measured run needs the preregistration commit" >&2
-      exit 1
-    fi
-    code=$(in_vm "docker run --rm --entrypoint sh '$tag' -c 'echo \$CODE_SHA'")
-    for commit in "$code" "$prereg_commit"; do
-      if ! git -C "$suite" cat-file -e "$commit^{commit}" 2>/dev/null; then
-        echo "vm.sh: commit '$commit' is not in this checkout (git fetch?)" >&2
-        exit 1
-      fi
-    done
-    if ! git -C "$suite" merge-base --is-ancestor "$code" "$prereg_commit"; then
-      echo "vm.sh: the preregistration commit $prereg_commit does not descend from the image's commit $code" >&2
-      exit 1
-    fi
-    changed=$(git -C "$suite" diff --name-only "$code" "$prereg_commit")
-    if [ "$changed" != "$prereg_path" ]; then
-      echo "vm.sh: the preregistration commit must differ from the image's commit $code by $prereg_path only:" >&2
-      printf '%s\n' "${changed:-(nothing)}" >&2
-      exit 1
-    fi
-    staged=$(mktemp -d)
-    trap 'rm -rf "$staged"' EXIT
-    chmod 755 "$staged"   # readable by the container user (uid 1000), as for wiring
-    git -C "$suite" show "$prereg_commit:$prereg_path" > "$staged/preregistration.md"
-    echo "image: $(selected_tag)"
-    echo "image id: $tag"
-    echo "image code: $code"
-    digest=$(shasum -a 256 "$staged/preregistration.md" | cut -d' ' -f1)
+    stage_preregistration PREREG_COMMIT preregistration.md "the measured run"
     echo "preregistration: commit $prereg_commit, sha256 $digest"
     # SC-5: the announcement on #17 names the commit and the sha256 before the first measured session. GitHub's
     # public API shows the comment as posted; its timestamp goes into the run, to compare with the first started_at.
@@ -673,7 +698,7 @@ print(created + " " + (c.get("updated_at") or created) if named and created else
     echo "VM $vm deleted"
     ;;
   *)
-    sed -n '4,27p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '4,32p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac

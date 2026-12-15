@@ -506,6 +506,66 @@ def test_the_cli_refuses_an_incomplete_calibration_and_writes_nothing(tmp_path: 
     assert not out.exists()
 
 
+def test_qualify_accepts_exactly_the_set_a_calibration_preregistration_plans(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """#168: the runner arguments estimate.py takes from a calibration preregistration make the calibration qualify.py
+    reads as complete, with its own task list and R_cal, so a run made as preregistered is never refused after the
+    fact."""
+    estimate = load("estimate")
+    runs = 2
+    block = {
+        "model": "claude-sonnet-5-5",
+        "claude_code_version": "2.1.288",
+        "tasks": estimate.correct_tasks(),
+        "arms": ["informed", "bare"],
+        "runs_per_arm_per_task": runs,
+        "spend_limit_usd": 50,
+    }
+    preregistration = tmp_path / "calibration-preregistration.md"
+    preregistration.write_text(f"```json\n{json.dumps(block)}\n```\n", encoding="utf-8")
+    assert estimate.main(["--calibration", "--preregistration", str(preregistration), "--runner-args"]) == 0
+    args = capsys.readouterr().out.splitlines()
+    tasks = [args[i + 1] for i, a in enumerate(args) if a == "--task"]
+    arms = [args[i + 1] for i, a in enumerate(args) if a == "--arm"]
+    planned_runs = int(args[args.index("--runs") + 1])
+    assert len(tasks) == 12 and planned_runs == runs
+    answers: dict[tuple[str, str], list[str | None]] = {
+        (task, arm): ["obsolete" if arm == "bare" else "informed"] * planned_runs for task in tasks for arm in arms
+    }
+    receipts = tmp_path / "receipts.jsonl"
+    receipts.write_text("".join(json.dumps(r) + "\n" for r in _complete(answers)), encoding="utf-8")
+    out = tmp_path / "calibrated.json"
+    assert qualify.main(["--receipts", str(receipts), "--runs", str(planned_runs), "--out", str(out)]) == 0
+    assert json.loads(out.read_text(encoding="utf-8"))["qualified"] == sorted(tasks)
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"tasks": []}, "tasks must name every lc-correct chain once"),
+        ({"tasks": "lc-correct-deploy-window"}, "tasks must name every lc-correct chain once"),
+        ({"arms": ["bare", "informed", "informed"]}, "arms must be exactly bare, informed"),
+        ({"runs_per_arm_per_task": True}, "R_cal) must be a positive integer"),
+        ({"spend_limit_usd": -1}, "spend_limit_usd must be a finite, positive amount"),
+        ({"model": " "}, "model must be a non-empty string"),
+    ],
+)
+def test_a_calibration_preregistration_is_refused_unless_complete(change: dict[str, Any], message: str) -> None:
+    estimate = load("estimate")
+    block = {
+        "model": "claude-sonnet-5-5",
+        "claude_code_version": "2.1.288",
+        "tasks": estimate.correct_tasks(),
+        "arms": ["bare", "informed"],
+        "runs_per_arm_per_task": 2,
+        "spend_limit_usd": 50,
+        **change,
+    }
+    with pytest.raises(ValueError, match=re.escape(message)):
+        estimate.load_calibration(f"```json\n{json.dumps(block)}\n```\n")
+
+
 # ── review fixes: policy hash, the curator CLI pin, stale retries, helper failures ─
 
 curator = load("curator")

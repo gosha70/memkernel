@@ -77,6 +77,18 @@ All notable changes to this project are documented here. The format follows
   `agent` user, in a folder named after neither the task nor the arm. Tasks, corrections and oracles are readable
   only by the harness, and the report refuses a receipts file missing any preregistered chain. Exercised with the
   stub agent only: no calibration or measured run has been made.
+- **The lc-correct calibration runs from its own committed preregistration** (#168 step 5).
+  - `vm.sh calibrate-lc-correct` and `run.sh calibrate-lc-correct` run every lc-correct chain with `bare` and
+    `informed`, at the preregistered model and `R_cal`. The existing `calibrate` mode runs 0.5's tasks and arms
+    once, so it cannot run this calibration.
+  - The preregistration is the file `lc-correct/CALIBRATION_PREREG_COMMIT` names. That commit must add only that
+    file to the image's commit, the same rule the measured run follows.
+  - Before the key is used, `estimate.py --calibration` refuses a block that does not name every chain, an image
+    whose Claude Code version is not the preregistered one, and a Console spend limit other than the preregistered
+    one.
+  - `run.sh measure` now refuses an lc-correct block whose analysis (`primary_treatments`, `descriptive_arms`,
+    `alpha`) is missing or inconsistent before the key is used. The check moved from `report.py` to `estimate.py`,
+    and both use it.
 
 - **Supersede suggestions at retain** (#153; specs/memkernel-0-17-supersede-and-canonical-hash). For a new
   `decision`, `convention`, `fact` or `procedure`, `retain`'s response lists up to 3 live memories of the same type it

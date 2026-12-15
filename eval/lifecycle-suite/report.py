@@ -27,7 +27,7 @@ from math import ceil, comb
 from pathlib import Path
 from typing import Any
 
-from estimate import load_parameters
+from estimate import CORRECT_GROUP, NEGATIVE_CONTROL, check_correct_analysis, load_parameters
 from records import (
     AUTHENTICATION_ERROR,
     AUTHENTICATION_STATUSES,
@@ -46,8 +46,6 @@ NESTED_MODEL_DIAGNOSTIC = "wiki_studio_nested_model_calls"
 SECOND_TREATMENT = "wiki_studio"  # its own comparison, never in memkernel's label (FR-016)
 GROUPS = ("lc-retain", "lc-reval", "lc-wiki", "lc-compact")
 COMPACT_GROUP = "lc-compact"
-CORRECT_GROUP = "lc-correct"  # memkernel-0-16-lifecycle-corrections: its own section, against the negative control
-NEGATIVE_CONTROL = "bare"
 ANSWER_CLASSES = ("informed", "obsolete", "other")
 OTHER_REASONS = ("no_line", "unreadable", "wrong_value")  # why an lc-correct answer is other
 GOVERNED_ARMS = ("memkernel_governed", "memkernel_governed_oracle")  # the arms whose end state the gate check reads
@@ -876,7 +874,7 @@ def preregistered_params(
     if differ:
         raise ValueError(f"--params disagrees with the preregistration on: {', '.join(differ)}")
     if correct:
-        _check_correct_analysis(block)
+        check_correct_analysis(block)
     _check_bindings(measured, block, str(params["code_sha"]))
     missing = missing_chains(measured, block)
     if missing:
@@ -885,41 +883,6 @@ def preregistered_params(
             "is never made from part of the run"
         )
     return {**params, **{key: block[key] for key in keys}}
-
-
-def _check_correct_analysis(block: dict[str, Any]) -> None:
-    """The lc-correct analysis inputs are complete and consistent (#168 step 6): the negative control and every
-    treatment and descriptive arm are preregistered arms; the treatments are distinct, at least one, and never the
-    negative control or a descriptive arm; the descriptive arms are distinct and never the negative control; alpha
-    lies between 0 and 1."""
-    arms, treatments, descriptive = block["arms"], block["primary_treatments"], block["descriptive_arms"]
-    problems = []
-    if NEGATIVE_CONTROL not in arms:
-        problems.append(f"the negative control {NEGATIVE_CONTROL} is not among the arms")
-    if not isinstance(treatments, list) or not treatments or len(set(treatments)) != len(treatments):
-        problems.append("primary_treatments must be a non-empty list of distinct arms")
-    elif NEGATIVE_CONTROL in treatments:
-        problems.append(f"primary_treatments may not include the negative control {NEGATIVE_CONTROL}")
-    if not isinstance(descriptive, list) or len(set(descriptive)) != len(descriptive):
-        problems.append("descriptive_arms must be a list of distinct arms")
-    elif NEGATIVE_CONTROL in descriptive:
-        problems.append(f"descriptive_arms may not include the negative control {NEGATIVE_CONTROL}")
-    elif isinstance(treatments, list) and set(descriptive) & set(treatments):
-        problems.append(
-            f"an arm is both a treatment and descriptive: {', '.join(sorted(set(descriptive) & set(treatments)))}"
-        )
-    named = [
-        *(treatments if isinstance(treatments, list) else []),
-        *(descriptive if isinstance(descriptive, list) else []),
-    ]
-    unknown = sorted({str(arm) for arm in named} - {str(arm) for arm in arms})
-    if unknown:
-        problems.append(f"not among the preregistered arms: {', '.join(unknown)}")
-    alpha = block["alpha"]
-    if not (isinstance(alpha, int | float) and not isinstance(alpha, bool) and 0 < alpha < 1):
-        problems.append("alpha must be a number between 0 and 1")
-    if problems:
-        raise ValueError(f"the {CORRECT_GROUP} analysis is incomplete: {'; '.join(problems)}")
 
 
 def missing_chains(measured: list[dict[str, Any]], block: dict[str, Any], arms_dir: Path | None = None) -> list[str]:

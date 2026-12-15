@@ -9,7 +9,12 @@ tasks, arms and runs, at the preregistered prices, plus the preregistered allowa
     estimate.py --preregistration FILE [--limit USD]   print the estimate; with --limit, refuse (exit 1) when the
                                                         estimate plus PREFLIGHT_MARGIN exceeds the limit, or when the
                                                         limit is not the preregistered one
-    estimate.py --preregistration FILE --runner-args   print the runner's --task/--arm/--runs/--model arguments
+    estimate.py --preregistration FILE --runner-args   print the runner's --task/--arm/--runs/--model arguments; an
+                                                        lc-correct preregistration must also hold a complete analysis
+
+    estimate.py --calibration --preregistration FILE [--claude-code-version V] [--limit USD] [--runner-args]
+        the lc-correct calibration (#168 steps 4 and 5): refuse (exit 1) unless the image's Claude Code version and
+        the limit are the preregistered ones; no cost estimate (the cost method awaits the owner's approval)
 
 The preregistration carries its parameters in exactly one fenced ``json`` block.
 """
@@ -44,14 +49,29 @@ REQUIRED = (
     "calibration_receipts",
     "spend_limit_usd",
 )
+CORRECT_GROUP = "lc-correct"  # memkernel-0-16-lifecycle-corrections: its own preregistration and endpoint
+NEGATIVE_CONTROL = "bare"
+# What an lc-correct measured run's block must add for its analysis (memkernel-0-16 FR-006, D2; #168 step 6)
+CORRECT_ANALYSIS = ("primary_treatments", "descriptive_arms", "alpha")
+# The lc-correct calibration (FR-003, decision B3): every chain, with the negative control and the informed reference
+CALIBRATION_ARMS = (NEGATIVE_CONTROL, "informed")
+CALIBRATION_REQUIRED = ("model", "claude_code_version", "tasks", "arms", "runs_per_arm_per_task", "spend_limit_usd")
 _JSON_BLOCK = re.compile(r"^```json\n(.*?)^```", re.MULTILINE | re.DOTALL)
 
 
-def load_parameters(text: str) -> dict[str, Any]:
+def _json_block(text: str, required: tuple[str, ...]) -> dict[str, Any]:
     blocks = _JSON_BLOCK.findall(text)
     if len(blocks) != 1:
         raise ValueError(f"the preregistration must hold exactly one ```json block of parameters, found {len(blocks)}")
     parameters: dict[str, Any] = json.loads(blocks[0])
+    missing = [key for key in required if key not in parameters]
+    if missing:
+        raise ValueError(f"the preregistration's parameters lack: {', '.join(missing)}")
+    return parameters
+
+
+def load_parameters(text: str) -> dict[str, Any]:
+    parameters = _json_block(text, ())
     missing = [key for key in REQUIRED if key not in parameters]
     if missing:
         raise ValueError(f"the preregistration's parameters lack: {', '.join(missing)}")
@@ -80,6 +100,89 @@ def _check_numbers(parameters: dict[str, Any]) -> None:
         bad.append("spend_limit_usd")
     if bad:
         raise ValueError(f"the preregistration's parameters are not finite, positive numbers: {', '.join(bad)}")
+
+
+def correct_tasks(suite: Path = SUITE_DIR) -> list[str]:
+    """Every lc-correct chain in the suite, as qualify.py lists them."""
+    return sorted(p.name for p in (suite / "tasks").iterdir() if p.name.startswith(CORRECT_GROUP + "-"))
+
+
+def load_calibration(text: str, suite: Path = SUITE_DIR) -> dict[str, Any]:
+    """The lc-correct calibration's preregistered block: the model, the Claude Code version, exactly every lc-correct
+    chain (qualify.py qualifies only a complete calibration), the negative control and the informed reference, R_cal
+    as ``runs_per_arm_per_task``, and the spend limit."""
+    parameters = _json_block(text, CALIBRATION_REQUIRED)
+    problems = []
+    for key in ("model", "claude_code_version"):
+        if not (isinstance(parameters[key], str) and parameters[key].strip()):
+            problems.append(f"{key} must be a non-empty string")
+    tasks, planned = parameters["tasks"], correct_tasks(suite)
+    if not (isinstance(tasks, list) and all(isinstance(t, str) for t in tasks) and sorted(tasks) == planned):
+        problems.append(f"tasks must name every {CORRECT_GROUP} chain once ({len(planned)} in the suite)")
+    arms = parameters["arms"]
+    if not (
+        isinstance(arms, list) and all(isinstance(a, str) for a in arms) and sorted(arms) == sorted(CALIBRATION_ARMS)
+    ):
+        problems.append(f"arms must be exactly {', '.join(CALIBRATION_ARMS)}")
+    runs = parameters["runs_per_arm_per_task"]
+    if not (isinstance(runs, int) and not isinstance(runs, bool) and runs > 0):
+        problems.append("runs_per_arm_per_task (R_cal) must be a positive integer")
+    if not (_number(parameters["spend_limit_usd"]) and parameters["spend_limit_usd"] > 0):
+        problems.append("spend_limit_usd must be a finite, positive amount")
+    if problems:
+        raise ValueError(f"the calibration preregistration is incomplete: {'; '.join(problems)}")
+    return parameters
+
+
+def check_correct_analysis(block: dict[str, Any]) -> None:
+    """The lc-correct analysis inputs are complete and consistent (#168 step 6): the negative control and every
+    treatment and descriptive arm are preregistered arms; the treatments are distinct, at least one, and never the
+    negative control or a descriptive arm; the descriptive arms are distinct and never the negative control; alpha
+    lies between 0 and 1."""
+    arms, treatments, descriptive = block["arms"], block["primary_treatments"], block["descriptive_arms"]
+    problems = []
+    if NEGATIVE_CONTROL not in arms:
+        problems.append(f"the negative control {NEGATIVE_CONTROL} is not among the arms")
+    if not isinstance(treatments, list) or not treatments or len(set(treatments)) != len(treatments):
+        problems.append("primary_treatments must be a non-empty list of distinct arms")
+    elif NEGATIVE_CONTROL in treatments:
+        problems.append(f"primary_treatments may not include the negative control {NEGATIVE_CONTROL}")
+    if not isinstance(descriptive, list) or len(set(descriptive)) != len(descriptive):
+        problems.append("descriptive_arms must be a list of distinct arms")
+    elif NEGATIVE_CONTROL in descriptive:
+        problems.append(f"descriptive_arms may not include the negative control {NEGATIVE_CONTROL}")
+    elif isinstance(treatments, list) and set(descriptive) & set(treatments):
+        problems.append(
+            f"an arm is both a treatment and descriptive: {', '.join(sorted(set(descriptive) & set(treatments)))}"
+        )
+    named = [
+        *(treatments if isinstance(treatments, list) else []),
+        *(descriptive if isinstance(descriptive, list) else []),
+    ]
+    unknown = sorted({str(arm) for arm in named} - {str(arm) for arm in arms})
+    if unknown:
+        problems.append(f"not among the preregistered arms: {', '.join(unknown)}")
+    alpha = block["alpha"]
+    if not (isinstance(alpha, int | float) and not isinstance(alpha, bool) and 0 < alpha < 1):
+        problems.append("alpha must be a number between 0 and 1")
+    if problems:
+        raise ValueError(f"the {CORRECT_GROUP} analysis is incomplete: {'; '.join(problems)}")
+
+
+def check_measured_analysis(parameters: dict[str, Any]) -> None:
+    """Before a paid session: an lc-correct measured block holds the analysis report.py will need (#168 step 6), so a
+    run is never paid for that its report would refuse."""
+    if not isinstance(parameters["tasks"], list):
+        raise ValueError("tasks must be a list of task IDs")
+    correct = {str(task).startswith(CORRECT_GROUP + "-") for task in parameters["tasks"]}
+    if correct == {True, False}:
+        raise ValueError(f"the preregistration mixes {CORRECT_GROUP} with other groups: each has its own")
+    if correct != {True}:
+        return
+    missing = [key for key in CORRECT_ANALYSIS if key not in parameters]
+    if missing:
+        raise ValueError(f"the preregistration's parameters lack: {', '.join(missing)}")
+    check_correct_analysis(parameters)
 
 
 def task_group(task_id: str) -> str:
@@ -137,15 +240,49 @@ def runner_args(parameters: dict[str, Any]) -> list[str]:
     return [*args, "--runs", str(int(parameters["runs_per_arm_per_task"])), "--model", str(parameters["model"])]
 
 
+def _calibration_main(args: argparse.Namespace) -> int:
+    """The calibration's checks before any paid session: the block, the image's Claude Code version, the limit."""
+    try:
+        parameters = load_calibration(args.preregistration.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        print(f"estimate: {exc}", file=sys.stderr)
+        return 1
+    preregistered_version = parameters["claude_code_version"]
+    if args.claude_code_version is not None and args.claude_code_version != preregistered_version:
+        print(
+            f"estimate: the image runs Claude Code {args.claude_code_version}, not the preregistered "
+            f"{preregistered_version}; refusing",
+            file=sys.stderr,
+        )
+        return 1
+    if args.limit is not None:
+        preregistered = float(parameters["spend_limit_usd"])
+        if not (math.isfinite(args.limit) and args.limit == preregistered):
+            print(
+                f"estimate: the limit entered, ${args.limit:.2f}, is not the preregistered ${preregistered:.2f}; "
+                "refusing",
+                file=sys.stderr,
+            )
+            return 1
+    if args.runner_args:
+        print("\n".join(runner_args(parameters)))
+    return 0
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="The measured run's cost estimate, from the preregistration")
     parser.add_argument("--preregistration", type=Path, required=True)
     parser.add_argument("--repo", type=Path, default=REPO_DIR, help="where calibration_receipts is relative to")
     parser.add_argument("--limit", type=float, help="the workspace's spend limit in USD, as the Console shows it")
     parser.add_argument("--runner-args", action="store_true")
+    parser.add_argument("--calibration", action="store_true", help="an lc-correct calibration's preregistration")
+    parser.add_argument("--claude-code-version", help="the image's Claude Code version (with --calibration)")
     args = parser.parse_args(argv)
+    if args.calibration:
+        return _calibration_main(args)
     try:
         parameters = load_parameters(args.preregistration.read_text(encoding="utf-8"))
+        check_measured_analysis(parameters)
     except (OSError, ValueError) as exc:
         print(f"estimate: {exc}", file=sys.stderr)
         return 1

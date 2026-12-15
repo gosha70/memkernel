@@ -5,7 +5,10 @@
 # Entry point of the calibration image (README.md in this directory).
 #   demo       the credential-free demonstration (stub agent, no key, no network)
 #   preflight  check versions and that the key belongs to the dedicated workspace; spends nothing
-#   calibrate  preflight, then the calibration run, then the secret scan
+#   calibrate  preflight, then the 0.5 calibration run (tasks.txt, its seven arms, one run), then the secret scan
+#   calibrate-lc-correct  the lc-correct calibration as the calibration preregistration (mounted at /prereg) fixes
+#              it (#168 step 5): every lc-correct chain with bare and informed, R_cal runs; refused before the key
+#              unless the image's Claude Code version and the spend limit are the preregistered ones; then the scan
 #   measure    preflight, the cost check against the spend limit (estimate.py), then the measured run as the
 #              preregistration (mounted at /prereg) fixes it, then the secret scan
 #   claude-md-check  preflight, then two short real sessions of the claude_md arm (#168 step 2): does a session the
@@ -28,6 +31,7 @@ case "$mode" in
 esac
 run_id=${CALIBRATION_RUN_ID:-$label-$(date -u +%Y%m%dT%H%M%SZ)}
 preregistration=${MEASURED_PREREGISTRATION:-/prereg/preregistration.md}
+calibration_preregistration=${CALIBRATION_PREREGISTRATION:-/prereg/calibration-preregistration.md}
 
 preflight() {
   if [ -n "$overrides" ]; then
@@ -167,6 +171,34 @@ case "$mode" in
       --shared-cache /opt/cache ${agent_args[@]+"${agent_args[@]}"} || status=$?
     finish "$status"
     ;;
+  calibrate-lc-correct)
+    if [ ! -f "$calibration_preregistration" ]; then
+      echo "calibrate-lc-correct: no calibration preregistration at $calibration_preregistration" \
+        "(vm.sh calibrate-lc-correct mounts the one CALIBRATION_PREREG_COMMIT names)" >&2
+      exit 1
+    fi
+    echo "calibration preregistration: $calibration_preregistration" \
+      "sha256 $(sha256sum "$calibration_preregistration" | cut -d' ' -f1)"
+    claude_code=$(claude --version | awk '{print $1}')
+    # vm.sh passes the workspace's limit, as the Console shows it, in MEASURED_SPEND_LIMIT for either paid run
+    limit=${MEASURED_SPEND_LIMIT:?MEASURED_SPEND_LIMIT, the spend limit of the workspace in USD, is required}
+    # Before the key: the block, the image's Claude Code version and the Console's limit must be the preregistered ones.
+    args=()
+    while IFS= read -r arg; do args+=("$arg"); done < <(python3 "$suite/estimate.py" --calibration \
+      --preregistration "$calibration_preregistration" --claude-code-version "$claude_code" --limit "$limit" \
+      --runner-args)
+    # estimate.py prints the arguments only once every check passed; on a refusal it prints its reason to stderr
+    [ "${#args[@]}" -gt 0 ] || { echo "calibrate-lc-correct: refused before any paid session" >&2; exit 1; }
+    model=${args[${#args[@]}-1]}   # runner_args ends with --model MODEL: preflight prints the preregistered model
+    preflight
+    status=0
+    python3 "$suite/runner.py" run \
+      "${args[@]}" --run-root "$runs" --run-id "$run_id" --phase calibration \
+      --preregistration "$calibration_preregistration" --code-sha "$CODE_SHA" \
+      --memkernel-cmd /opt/mk-venv/bin/memkernel --memkernel-python /opt/mk-venv/bin/python \
+      --shared-cache /opt/cache ${agent_args[@]+"${agent_args[@]}"} || status=$?
+    finish "$status"
+    ;;
   measure)
     if [ ! -f "$preregistration" ]; then
       echo "measure: no preregistration at $preregistration (vm.sh measure mounts the one PREREG_COMMIT names)" >&2
@@ -203,7 +235,7 @@ case "$mode" in
     finish "$status"
     ;;
   *)
-    echo "usage: run.sh [demo|preflight|calibrate|measure|claude-md-check]" >&2
+    echo "usage: run.sh [demo|preflight|calibrate|calibrate-lc-correct|measure|claude-md-check]" >&2
     exit 2
     ;;
 esac
