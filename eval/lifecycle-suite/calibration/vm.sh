@@ -19,6 +19,8 @@
 #                           checkout's HEAD) names, refused unless that commit adds only it to the image's
 #                           commit and URL is the #17 comment that names that commit and the file's sha256
 #                           (read from GitHub's public API); asks for the key, workspace ID and spend limit
+#   vm.sh measure-lc-correct URL  the same for the lc-correct measured run (#168 step 8), from
+#                           lc-correct/PREREG_COMMIT and lc-correct/preregistration.md
 #   vm.sh fetch [DEST]      copy the VM's runs directory to DEST on your Mac (default ./calibration-runs)
 #                           and verify the copy file by file (sha256); run it after every run, failed ones too
 #   vm.sh save-image [FILE] copy the built image out of the VM as a verified .tar.gz on your Mac
@@ -593,17 +595,23 @@ case "${1:-}" in
     [ "$answer" = check ] || { echo "vm.sh: not started" >&2; exit 1; }
     read_secrets | run_container claude-md-check
     ;;
-  measure)
+  measure|measure-lc-correct)
     # The run must be the preregistered one (FR-016, FR-017): the preregistration comes from the commit PREREG_COMMIT
-    # names, and that commit must add only it to the image's commit, the code freeze.
+    # names, and that commit must add only it to the image's commit, the code freeze. The lc-correct measured run
+    # (#168 step 8) has its own files under lc-correct/, so 0.5's preregistration and marker stay as they are.
+    if [ "$1" = measure ]; then
+      marker=PREREG_COMMIT prereg_file=preregistration.md
+    else
+      marker=lc-correct/PREREG_COMMIT prereg_file=lc-correct/preregistration.md
+    fi
     announcement=${2:-}
     if [[ ! "$announcement" =~ $announcement_pattern ]]; then
-      echo "vm.sh: usage: vm.sh measure URL, where URL is the #17 comment announcing the preregistration" \
+      echo "vm.sh: usage: vm.sh $1 URL, where URL is the #17 comment announcing the preregistration" \
         "(https://github.com/gosha70/memkernel/issues/17#issuecomment-...)" >&2
       exit 1
     fi
     comment_id=${BASH_REMATCH[1]}
-    stage_preregistration PREREG_COMMIT preregistration.md "the measured run"
+    stage_preregistration "$marker" "$prereg_file" "the measured run"
     echo "preregistration: commit $prereg_commit, sha256 $digest"
     # SC-5: the announcement on #17 names the commit and the sha256 before the first measured session. GitHub's
     # public API shows the comment as posted; its timestamp goes into the run, to compare with the first started_at.
@@ -698,7 +706,7 @@ print(created + " " + (c.get("updated_at") or created) if named and created else
     echo "VM $vm deleted"
     ;;
   *)
-    sed -n '4,32p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '4,34p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac

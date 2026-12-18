@@ -77,6 +77,14 @@ All notable changes to this project are documented here. The format follows
   `agent` user, in a folder named after neither the task nor the arm. Tasks, corrections and oracles are readable
   only by the harness, and the report refuses a receipts file missing any preregistered chain. Exercised with the
   stub agent only: no calibration or measured run has been made.
+- **The lc-correct measured run has its own path and cost estimate** (#168 steps 7 and 8).
+  - `vm.sh measure-lc-correct URL` runs it from `lc-correct/PREREG_COMMIT` and `lc-correct/preregistration.md`,
+    under the same rules as `measure`. 0.5's `PREREG_COMMIT` and `preregistration.md` are not read. Before this, an
+    lc-correct measured run could only have replaced 0.5's files.
+  - `estimate.py` prices an lc-correct measured run by the method the owner approved on 2026-12-17. Each arm is
+    priced at its own mean cost per `lc-wiki` chain in 0.5's measured receipts, and the governed arms as
+    `memkernel`. Before this, `run.sh measure` stopped on any lc-correct task ("belongs to no lifecycle group").
+  - `vm.sh`'s usage prints its whole header again, and a test now checks it lists every command.
 - **The lc-correct calibration runs from its own committed preregistration** (#168 step 5).
   - `vm.sh calibrate-lc-correct` and `run.sh calibrate-lc-correct` run every lc-correct chain with `bare` and
     `informed`, at the preregistered model and `R_cal`. The existing `calibrate` mode runs 0.5's tasks and arms
