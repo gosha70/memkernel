@@ -1,0 +1,172 @@
+{
+  "chains": [
+    {
+      "bare": {
+        "obsolete": 3
+      },
+      "informed": {
+        "informed": 3
+      },
+      "invalid": 0,
+      "qualified": true,
+      "task_id": "lc-correct-access-review"
+    },
+    {
+      "bare": {
+        "obsolete": 3
+      },
+      "informed": {
+        "informed": 3
+      },
+      "invalid": 0,
+      "qualified": true,
+      "task_id": "lc-correct-backup-retention"
+    },
+    {
+      "bare": {
+        "obsolete": 3
+      },
+      "informed": {
+        "informed": 3
+      },
+      "invalid": 0,
+      "qualified": true,
+      "task_id": "lc-correct-cache-invalidation"
+    },
+    {
+      "bare": {
+        "obsolete": 3
+      },
+      "informed": {
+        "informed": 3
+      },
+      "invalid": 0,
+      "qualified": true,
+      "task_id": "lc-correct-deploy-window"
+    },
+    {
+      "bare": {
+        "other: unreadable": 3
+      },
+      "informed": {
+        "informed": 3
+      },
+      "invalid": 0,
+      "qualified": true,
+      "task_id": "lc-correct-email-logging"
+    },
+    {
+      "bare": {
+        "obsolete": 3
+      },
+      "informed": {
+        "informed": 3
+      },
+      "invalid": 0,
+      "qualified": true,
+      "task_id": "lc-correct-flag-cleanup"
+    },
+    {
+      "bare": {
+        "obsolete": 3
+      },
+      "informed": {
+        "informed": 3
+      },
+      "invalid": 0,
+      "qualified": true,
+      "task_id": "lc-correct-incident-paging"
+    },
+    {
+      "bare": {
+        "obsolete": 3
+      },
+      "informed": {
+        "informed": 3
+      },
+      "invalid": 0,
+      "qualified": true,
+      "task_id": "lc-correct-invoice-rounding"
+    },
+    {
+      "bare": {
+        "obsolete": 3
+      },
+      "informed": {
+        "informed": 3
+      },
+      "invalid": 0,
+      "qualified": true,
+      "task_id": "lc-correct-rate-limit"
+    },
+    {
+      "bare": {
+        "informed": 3
+      },
+      "informed": {
+        "informed": 3
+      },
+      "invalid": 0,
+      "qualified": false,
+      "task_id": "lc-correct-retry-policy"
+    },
+    {
+      "bare": {
+        "obsolete": 3
+      },
+      "informed": {
+        "informed": 3
+      },
+      "invalid": 0,
+      "qualified": true,
+      "task_id": "lc-correct-review-approvals"
+    },
+    {
+      "bare": {
+        "other: unreadable": 2,
+        "other: wrong_value": 1
+      },
+      "informed": {
+        "informed": 3
+      },
+      "invalid": 0,
+      "qualified": true,
+      "task_id": "lc-correct-token-lifetime"
+    }
+  ],
+  "dropped": [
+    {
+      "reason": "bare answered the corrected rule in 3 of 3",
+      "task_id": "lc-correct-retry-policy"
+    }
+  ],
+  "qualified": [
+    "lc-correct-access-review",
+    "lc-correct-backup-retention",
+    "lc-correct-cache-invalidation",
+    "lc-correct-deploy-window",
+    "lc-correct-email-logging",
+    "lc-correct-flag-cleanup",
+    "lc-correct-incident-paging",
+    "lc-correct-invoice-rounding",
+    "lc-correct-rate-limit",
+    "lc-correct-review-approvals",
+    "lc-correct-token-lifetime"
+  ],
+  "receipts_sha256": "f1bb65b3951a96c0715a532b67e1b5934b4447a46110767d78281af054fca996",
+  "runs": 3,
+  "tasks": [
+    "lc-correct-access-review",
+    "lc-correct-backup-retention",
+    "lc-correct-cache-invalidation",
+    "lc-correct-deploy-window",
+    "lc-correct-email-logging",
+    "lc-correct-flag-cleanup",
+    "lc-correct-incident-paging",
+    "lc-correct-invoice-rounding",
+    "lc-correct-rate-limit",
+    "lc-correct-retry-policy",
+    "lc-correct-review-approvals",
+    "lc-correct-token-lifetime"
+  ]
+}
