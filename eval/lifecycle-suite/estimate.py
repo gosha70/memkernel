@@ -6,7 +6,8 @@ The estimate is computed, never typed in: from the committed calibration receipt
 ``compaction_tokens_estimate`` at the input price), as mean cost per chain per group, scaled to the preregistered
 tasks, arms and runs, at the preregistered prices, plus the preregistered allowance for invalid trials.
 
-    estimate.py --preregistration FILE [--limit USD]   print the estimate; with --limit, refuse (exit 1) when the
+    estimate.py --preregistration FILE [--limit USD]   print the estimate (lc-correct: by the approved method, see
+                                                        CORRECT_COST_GROUP); with --limit, refuse (exit 1) when the
                                                         estimate plus PREFLIGHT_MARGIN exceeds the limit, or when the
                                                         limit is not the preregistered one
     estimate.py --preregistration FILE --runner-args   print the runner's --task/--arm/--runs/--model arguments; an
@@ -14,7 +15,7 @@ tasks, arms and runs, at the preregistered prices, plus the preregistered allowa
 
     estimate.py --calibration --preregistration FILE [--claude-code-version V] [--limit USD] [--runner-args]
         the lc-correct calibration (#168 steps 4 and 5): refuse (exit 1) unless the image's Claude Code version and
-        the limit are the preregistered ones; no cost estimate (the cost method awaits the owner's approval)
+        the limit are the preregistered ones; no cost estimate
 
 The preregistration carries its parameters in exactly one fenced ``json`` block.
 """
@@ -56,6 +57,12 @@ CORRECT_ANALYSIS = ("primary_treatments", "descriptive_arms", "alpha")
 # The lc-correct calibration (FR-003, decision B3): every chain, with the negative control and the informed reference
 CALIBRATION_ARMS = (NEGATIVE_CONTROL, "informed")
 CALIBRATION_REQUIRED = ("model", "claude_code_version", "tasks", "arms", "runs_per_arm_per_task", "spend_limit_usd")
+# The cost method the owner approved for an lc-correct measured run (#168 step 7, 2026-12-17): an lc-correct
+# calibration runs only bare and informed, so each measured arm is priced at its own mean cost per chain on
+# lc-wiki, a two-session group, in the receipts calibration_receipts names (0.5's measured run). The governed arms
+# are priced as memkernel: their curator and governed import make no model call.
+CORRECT_COST_GROUP = "lc-wiki"
+CORRECT_COST_PROXY = {"memkernel_governed": "memkernel", "memkernel_governed_oracle": "memkernel"}
 _JSON_BLOCK = re.compile(r"^```json\n(.*?)^```", re.MULTILINE | re.DOTALL)
 
 
@@ -198,22 +205,56 @@ def arm_groups(arm: str, suite: Path = SUITE_DIR) -> tuple[str, ...]:
     return tuple(config.get("groups", [])) or GROUPS
 
 
-def chain_costs(receipts: list[dict[str, Any]], prices: dict[str, float]) -> dict[str, list[float]]:
-    """Cost of each calibration chain in USD, by group; the compaction calls' input is priced as input."""
+def _priced_chains(
+    receipts: list[dict[str, Any]], prices: dict[str, float]
+) -> dict[tuple[str, str], tuple[str, str, float]]:
+    """Each chain's group, arm and cost in USD; the compaction calls' input is priced as input."""
     chains: dict[tuple[str, str], float] = defaultdict(float)
-    groups: dict[tuple[str, str], str] = {}
+    labels: dict[tuple[str, str], tuple[str, str]] = {}
     for r in receipts:
         key = (r["run_id"], r["chain_id"])
         tokens = sum(r["tokens"][cls] * prices[cls] for cls in TOKEN_CLASSES)
         chains[key] += (tokens + r["compaction_tokens_estimate"] * prices["input"]) / PER_TOKEN
-        groups[key] = r["group"]
+        labels[key] = (r["group"], r["arm"])
+    return {key: (*labels[key], chains[key]) for key in sorted(chains)}
+
+
+def chain_costs(receipts: list[dict[str, Any]], prices: dict[str, float]) -> dict[str, list[float]]:
+    """Cost of each calibration chain in USD, by group."""
     by_group: dict[str, list[float]] = defaultdict(list)
-    for key in sorted(chains):
-        by_group[groups[key]].append(chains[key])
+    for group, _, cost in _priced_chains(receipts, prices).values():
+        by_group[group].append(cost)
     return dict(by_group)
 
 
+def _correct_estimate(parameters: dict[str, Any], receipts: list[dict[str, Any]]) -> dict[str, Any]:
+    """An lc-correct measured run priced by the approved method: each arm's mean cost per CORRECT_COST_GROUP
+    chain (its proxy's, for the governed arms), times the preregistered tasks and runs."""
+    prices = {k: float(v) for k, v in parameters["prices_usd_per_mtok"].items()}
+    by_arm: dict[str, list[float]] = defaultdict(list)
+    for group, arm, cost in _priced_chains(receipts, prices).values():
+        if group == CORRECT_COST_GROUP:
+            by_arm[arm].append(cost)
+    chains = int(parameters["runs_per_arm_per_task"]) * len(parameters["tasks"])
+    per_arm = {}
+    for arm in parameters["arms"]:
+        proxy = CORRECT_COST_PROXY.get(arm, arm)
+        if not by_arm.get(proxy):
+            raise ValueError(f"the receipts hold no {CORRECT_COST_GROUP} chain of {proxy} to price {arm} from")
+        mean = sum(by_arm[proxy]) / len(by_arm[proxy])
+        label = f"{CORRECT_GROUP} {arm}" + (f" (priced as {proxy})" if proxy != arm else "")
+        per_arm[label] = {"chains": chains, "mean_chain_usd": mean, "usd": mean * chains}
+    subtotal = sum(a["usd"] for a in per_arm.values())
+    return {
+        "per_group": per_arm,
+        "subtotal_usd": subtotal,
+        "total_usd": subtotal * (1 + float(parameters["invalid_allowance"])),
+    }
+
+
 def estimate(parameters: dict[str, Any], receipts: list[dict[str, Any]], suite: Path = SUITE_DIR) -> dict[str, Any]:
+    if parameters["tasks"] and all(str(task).startswith(CORRECT_GROUP + "-") for task in parameters["tasks"]):
+        return _correct_estimate(parameters, receipts)
     costs = chain_costs(receipts, {k: float(v) for k, v in parameters["prices_usd_per_mtok"].items()})
     runs = int(parameters["runs_per_arm_per_task"])
     chains: dict[str, int] = defaultdict(int)
@@ -296,7 +337,7 @@ def main(argv: list[str]) -> int:
     print(
         f"estimate: ${result['total_usd']:.2f} (${result['subtotal_usd']:.2f} plus "
         f"{float(parameters['invalid_allowance']):.0%} for invalid trials; prices of {parameters['prices_as_of']}, "
-        f"calibration receipts {parameters['calibration_receipts']})"
+        f"priced from {parameters['calibration_receipts']})"
     )
     if args.limit is None:
         return 0

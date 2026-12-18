@@ -146,10 +146,14 @@ question (D6).
 
 ## Parameters the measured run's preregistration will carry
 
-The measured run's preregistration is its own file, committed after the calibration and separate from the
-calibration's preregistration. It holds exactly one ```` ```json ```` block, read by `report.py` and `estimate.py`.
-The analysis keys below follow from this draft. Every `null` is the owner's (see the next section). `tasks` is the
-calibrated set that `qualify.py` names after the calibration, committed with `calibrated.json`.
+The measured run's preregistration is its own file, `lc-correct/preregistration.md`, named by
+`lc-correct/PREREG_COMMIT` and run by `vm.sh measure-lc-correct`. 0.5's `preregistration.md` and `PREREG_COMMIT`
+stay as they are. It is committed after the calibration and is separate from the calibration's preregistration. It
+holds exactly one ```` ```json ```` block, read by `report.py` and `estimate.py`. The analysis keys below follow from
+this draft. Every `null` is the owner's (see the next section). `tasks` is the calibrated set that `qualify.py`
+names after the calibration, committed with `calibrated.json`, less the chains the calibration record drops (see
+`lc-correct/calibration/RECORD-2026-12-17.md`). For lc-correct, `calibration_receipts` names the receipts the
+approved cost method reads: 0.5's measured receipts, `results/measured-20261027T002737Z/receipts.jsonl`.
 
 ```json
 {

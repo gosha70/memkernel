@@ -511,3 +511,32 @@ def test_a_measured_lc_correct_run_without_its_analysis_is_refused_before_the_ke
     completed, calls = _measure(env)
     assert completed.returncode != 0 and message in completed.stderr
     assert calls == [] and not Path(env["STUB_CURL_LOG"]).exists()  # the key was never used
+
+
+def test_an_lc_correct_measured_run_is_priced_and_run_as_preregistered(tmp_path: Path) -> None:
+    """#168 step 8: the lc-correct block passes the analysis check and the cost check (the approved method, from
+    0.5's measured lc-wiki receipts), and the runner gets exactly its tasks, arms, runs and model."""
+    measured_receipts = "eval/lifecycle-suite/results/measured-20261027T002737Z/receipts.jsonl"
+    env = _measure_setup(tmp_path)
+    repo = Path(env["CALIBRATION_SUITE_DIR"]).parent.parent
+    (repo / measured_receipts).parent.mkdir(parents=True)
+    shutil.copy(SUITE_DIR.parent.parent / measured_receipts, repo / measured_receipts)
+    preregistration = Path(env["MEASURED_PREREGISTRATION"])
+    block = json.loads(preregistration.read_text(encoding="utf-8").split("```json\n")[1].split("```")[0])
+    block.update(
+        tasks=CORRECT_TASKS[:10],
+        arms=["bare", "memkernel", "memkernel_governed", "memkernel_governed_oracle", "fs_grep", "claude_md"],
+        runs_per_arm_per_task=3,
+        primary_treatments=["memkernel", "memkernel_governed", "fs_grep", "claude_md"],
+        descriptive_arms=["memkernel_governed_oracle"],
+        alpha=0.05,
+        calibration_receipts=measured_receipts,
+    )
+    preregistration.write_text(f"# Preregistration\n\n```json\n{json.dumps(block)}\n```\n", encoding="utf-8")
+    completed, calls = _measure(env)
+    assert completed.returncode == 0, completed.stderr
+    assert "estimate: lc-correct memkernel_governed (priced as memkernel): 30 chains x $" in completed.stdout
+    assert "is within the spend limit $150.00" in completed.stdout
+    runner = next(call for call in calls if call.startswith("runner "))
+    assert runner.count("--task ") == 10 and runner.count("--arm ") == 6 and "--runs 3 --model" in runner
+    assert f"--phase measured --preregistration {preregistration}" in runner

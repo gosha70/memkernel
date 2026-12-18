@@ -1303,3 +1303,44 @@ def test_the_curator_never_writes_through_a_link(tmp_path: Path) -> None:
     with pytest.raises(corrections.CorrectionError, match="without following a link"):
         corrections.deliver("fs_grep", correction, tmp_path, memory, None, None)
     assert outside.read_text(encoding="utf-8") == "keep\n"
+
+
+# ── the lc-correct measured run's cost (#168 step 7, the method the owner approved on 2026-12-17) ─
+
+
+def _lc_wiki_chain(arm: str, run: str, chain: str, output: int) -> list[dict[str, Any]]:
+    """A two-session lc-wiki chain whose only cost is its output tokens."""
+    tokens = {"input": 0, "cache_write": 0, "cache_read": 0, "output": output}
+    return [
+        {"run_id": run, "chain_id": chain, "group": "lc-wiki", "arm": arm, "tokens": tokens,
+         "compaction_tokens_estimate": 0}
+        for _ in range(2)
+    ]  # fmt: skip
+
+
+def test_an_lc_correct_estimate_prices_each_arm_by_its_own_lc_wiki_chains() -> None:
+    """Hand-computed, at $10 per million output tokens: bare's lc-wiki chains cost $0.02 and $0.04 (mean $0.03),
+    memkernel's $0.06; memkernel_governed is priced as memkernel; a chain of another group counts for nothing."""
+    estimate = load("estimate")
+    receipts = [
+        *_lc_wiki_chain("bare", "r", "a", 1000),  # 2 sessions x 1,000 tokens x $10 / 1M = $0.02
+        *_lc_wiki_chain("bare", "r", "b", 2000),  # $0.04
+        *_lc_wiki_chain("memkernel", "r", "c", 3000),  # $0.06
+        *[{**r, "group": "lc-retain"} for r in _lc_wiki_chain("bare", "r", "d", 90000)],
+    ]
+    parameters = {
+        "tasks": ["lc-correct-deploy-window", "lc-correct-rate-limit"],
+        "arms": ["bare", "memkernel_governed"],
+        "runs_per_arm_per_task": 3,
+        "prices_usd_per_mtok": {"input": 2.0, "cache_write": 2.5, "cache_read": 0.1, "output": 10.0},
+        "invalid_allowance": 0.2,
+    }
+    result = estimate.estimate(parameters, receipts)
+    bare, governed = result["per_group"].values()
+    assert bare["chains"] == governed["chains"] == 6  # 2 tasks x 3 runs per arm
+    assert bare["mean_chain_usd"] == pytest.approx(0.03) and bare["usd"] == pytest.approx(0.18)
+    assert governed["mean_chain_usd"] == pytest.approx(0.06) and governed["usd"] == pytest.approx(0.36)
+    assert list(result["per_group"]) == ["lc-correct bare", "lc-correct memkernel_governed (priced as memkernel)"]
+    assert result["subtotal_usd"] == pytest.approx(0.54) and result["total_usd"] == pytest.approx(0.648)
+    with pytest.raises(ValueError, match="no lc-wiki chain of fs_grep to price fs_grep from"):
+        estimate.estimate({**parameters, "arms": ["fs_grep"]}, receipts)

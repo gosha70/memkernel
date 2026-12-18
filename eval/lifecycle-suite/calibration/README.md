@@ -318,6 +318,17 @@ limit, as for the measured run. There is no #17 announcement: that is the measur
 run and qualify the chains: `qualify.py --receipts <the run's receipts.jsonl> --runs <R_cal> --out
 calibrated.json`.
 
+### The lc-correct measured run (#168 step 8)
+
+It runs as the measured run below, with `$V measure-lc-correct URL` in place of `$V measure URL`. The
+preregistration is `eval/lifecycle-suite/lc-correct/preregistration.md`, and the marker is
+`eval/lifecycle-suite/lc-correct/PREREG_COMMIT`. The suite's own `preregistration.md` and `PREREG_COMMIT` are 0.5's
+and are not read. The same rules apply: the commit the marker names adds only that file to the image's commit, and
+URL is the #17 comment naming that commit and the file's sha256. `run.sh measure` refuses an lc-correct block whose
+analysis (`primary_treatments`, `descriptive_arms`, `alpha`) is missing or inconsistent. Its cost check prices each
+arm at its own mean cost per `lc-wiki` chain in 0.5's measured receipts, with the governed arms priced as
+`memkernel`: the method the owner approved on 2026-12-17.
+
 ### The measured run (task 20)
 
 The same VM and the same image run the measured run, after the code freeze, the

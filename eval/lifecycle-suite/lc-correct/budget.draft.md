@@ -27,11 +27,11 @@ estimate a mean from.
 1. **Calibration:** its cost per chain is estimated from those receipts' `bare` chains on `lc-wiki`, a two-session
    group, at the preregistered prices. The bare and informed arms have no tools beyond the base set. The calibration
    preregistration's `spend_limit_usd` is the limit `run.sh calibrate-lc-correct` checks the Console's against.
-2. **Measured run:** an lc-correct calibration runs only `bare` and `informed` (decision B3), so it cannot measure the
-   other arms' cost. The proposal is to price each measured arm at its own mean cost per chain on `lc-wiki` in those
-   receipts, scaled to Q × R chains. The governed arms would be priced as `memkernel`, since their curator and import
-   make no model call. `estimate.py` would gain an `lc-correct` entry that reads those proxies; that change is made
-   only once you approve the method.
+2. **Measured run (approved by the owner on 2026-12-17):** an lc-correct calibration runs only `bare` and
+   `informed` (decision B3), so it cannot measure the other arms' cost. Each measured arm is priced at its own mean
+   cost per chain on `lc-wiki` in those receipts, scaled to Q × R chains. The governed arms are priced as
+   `memkernel`, since their curator and import make no model call. `estimate.py` does this for an lc-correct
+   preregistration; its `calibration_receipts` names 0.5's measured receipts.
 3. **Allowance and limit:** the preregistered allowance for invalid trials and the 30 percent preflight margin
    apply as in 0.5.
 

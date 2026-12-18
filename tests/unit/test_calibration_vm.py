@@ -970,3 +970,89 @@ def test_calibrate_lc_correct_refuses_anything_but_the_preregistered_run(
     assert not (Path(env["STUB_GUEST_HOME"]) / "prereg").exists()
     log = Path(env["STUB_DOCKER_LOG"])
     assert "/prereg:ro" not in (log.read_text(encoding="utf-8") if log.exists() else "")
+
+
+def _lc_correct_prereg_checkout(tmp_path: Path, *, extra: str | None = None) -> tuple[Path, str, str]:
+    """The freeze, then a commit adding lc-correct/preregistration.md (plus ``extra``), then lc-correct/PREREG_COMMIT.
+    The suite's root PREREG_COMMIT names another commit, as 0.5's does on main."""
+    repo = _wiring_checkout(tmp_path)
+    (repo / "PREREG_COMMIT").write_text("0" * 40 + "\n", encoding="utf-8")  # 0.5's marker, never read here
+    _commit(repo)
+    freeze = _head(repo)
+    (repo / "lc-correct").mkdir()
+    (repo / "lc-correct" / "preregistration.md").write_text("# lc-correct\n\n```json\n{}\n```\n", encoding="utf-8")
+    if extra:
+        (repo / extra).write_text("not allowed with the preregistration\n", encoding="utf-8")
+    _commit(repo)
+    prereg = _head(repo)
+    (repo / "lc-correct" / "PREREG_COMMIT").write_text(prereg + "\n", encoding="utf-8")
+    _commit(repo)
+    return repo, freeze, prereg
+
+
+def _announce_lc_correct(env: dict[str, str], repo: Path, prereg: str) -> None:
+    digest = hashlib.sha256((repo / "lc-correct" / "preregistration.md").read_bytes()).hexdigest()
+    comment = {
+        "issue_url": "https://api.github.com/repos/gosha70/memkernel/issues/17",
+        "created_at": "2026-12-20T09:00:00Z",
+        "updated_at": "2026-12-20T09:00:00Z",
+        "body": f"Preregistration commit {prereg}, sha256 {digest}",
+    }
+    host_bin = Path(env["PATH"].split(os.pathsep)[0])
+    (host_bin / "curl").write_text(f"#!/bin/sh\ncat <<'JSON'\n{json.dumps(comment)}\nJSON\n", encoding="utf-8")
+    (host_bin / "curl").chmod(0o755)
+
+
+def _run_measure_lc_correct(env: dict[str, str], repo: Path, image_commit: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["bash", str(repo / "calibration" / "vm.sh"), "measure-lc-correct", ANNOUNCEMENT_URL],
+        env={**env, "HOME": str(repo.parent), "STUB_CODE_SHA": image_commit},
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="measure reads the preregistration from a git commit")
+def test_measure_lc_correct_copies_the_lc_correct_preregistration_not_0_5s(tmp_path: Path) -> None:
+    """#168 step 8: the lc-correct measured run reads lc-correct/PREREG_COMMIT, so 0.5's marker and file stay put."""
+    env = _load_env(tmp_path, selected=IMAGE_ID)
+    _host_block(env)
+    repo, freeze, prereg = _lc_correct_prereg_checkout(tmp_path)
+    _announce_lc_correct(env, repo, prereg)
+    result = _run_measure_lc_correct(env, repo, freeze)  # goes on to ask for typing 'measure', which a test cannot do
+    assert f"image code: {freeze}" in result.stdout and f"preregistration: commit {prereg}, sha256 " in result.stdout
+    copied = Path(env["STUB_GUEST_HOME"]) / "prereg" / "preregistration.md"
+    source = repo / "lc-correct" / "preregistration.md"
+    assert copied.read_text(encoding="utf-8") == source.read_text(encoding="utf-8")
+    assert "API key" not in result.stdout + result.stderr  # not started: 'measure' was never typed
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="measure reads the preregistration from a git commit")
+@pytest.mark.parametrize(
+    ("case", "message"),
+    [
+        ("no-marker", "no lc-correct/PREREG_COMMIT at this checkout's HEAD"),
+        ("extra-file", "must differ from the image's commit"),
+        ("not-descendant", "does not descend from the image's commit"),
+    ],
+)
+def test_measure_lc_correct_refuses_anything_but_the_preregistered_run(tmp_path: Path, case: str, message: str) -> None:
+    env = _load_env(tmp_path, selected=IMAGE_ID)
+    repo, freeze, prereg = _lc_correct_prereg_checkout(tmp_path, extra="notes.md" if case == "extra-file" else None)
+    _announce_lc_correct(env, repo, prereg)
+    if case == "no-marker":
+        (repo / "lc-correct" / "PREREG_COMMIT").unlink()
+        _commit(repo)
+    result = _run_measure_lc_correct(env, repo, _head(repo) if case == "not-descendant" else freeze)
+    assert result.returncode == 1 and message in result.stderr
+    assert not (Path(env["STUB_GUEST_HOME"]) / "prereg").exists()
+
+
+def test_usage_lists_every_command(tmp_path: Path) -> None:
+    """vm.sh prints its usage from a fixed range of its header; a command added past the range would go missing."""
+    result = subprocess.run(["bash", str(VM_SH), "no-such-command"], capture_output=True, text=True, check=False)
+    assert result.returncode == 2
+    for command in ("create", "calibrate-lc-correct", "measure URL", "measure-lc-correct URL", "destroy --discard"):
+        assert f"vm.sh {command}" in result.stdout, command
