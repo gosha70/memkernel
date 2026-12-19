@@ -77,6 +77,10 @@ All notable changes to this project are documented here. The format follows
   `agent` user, in a folder named after neither the task nor the arm. Tasks, corrections and oracles are readable
   only by the harness, and the report refuses a receipts file missing any preregistered chain. Exercised with the
   stub agent only: no calibration or measured run has been made.
+- **The lc-correct measured run's results** (#168): the receipts, the generated report and a written report,
+  `eval/lifecycle-suite/report-lc-correct.md`. `bare` gave the corrected rule in 0 of 30 trials, and each of the
+  four treatments was ahead of it (Holm-adjusted p 0.0078). memkernel was not ahead of `CLAUDE.md`: both scored 30
+  of 30, and memkernel used about 64% more input and cache tokens. The README's evidence paragraph reports this.
 - **The lc-correct measured run has its own path and cost estimate** (#168 steps 7 and 8).
   - `vm.sh measure-lc-correct URL` runs it from `lc-correct/PREREG_COMMIT` and `lc-correct/preregistration.md`,
     under the same rules as `measure`. 0.5's `PREREG_COMMIT` and `preregistration.md` are not read. Before this, an
