@@ -1,0 +1,8 @@
+{
+  "title": "memkernel lc-correct lifecycle evaluation (#168)",
+  "code_sha": "216462648b4dbf7e4daa281ccf5e4a222f5a819b",
+  "model": "claude-sonnet-5-5",
+  "preregistration_commit": "19b89310ec39fe51224d177efa0ed1abdb54dab4",
+  "tag": "none (not a release; image built from main at 2164626)",
+  "live_compaction_proven": "not applicable: lc-correct has no lc-compact chains"
+}
