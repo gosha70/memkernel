@@ -84,19 +84,25 @@ Exact two-sided p-values when every chain is non-tied:
 | 9 | 9: 0.0039; 8: 0.0391 |
 | 8 | 8: 0.0078; 7: 0.0703 |
 
-**The smallest difference the design can detect:**
-- With 12 qualified chains, an arm must win at least 11 of them for its comparison to pass Holm's first step.
-- With 11 chains, it must win at least 10. With 8, 9 or 10 chains, it must win every one. With 7 or fewer, no
-  comparison can pass Holm's first step (7 of 7 gives p = 0.0156).
-- More runs per chain sharpen each chain's verdict but do not change these counts.
+**The smallest difference the design can detect.** Ties are left out of the test, so only a comparison's wins
+and losses count (`report.sign_test`). To pass Holm's first step (p at most 0.0125), a comparison needs one of:
+- no losses and at least 8 wins: 8–0 gives p = 0.0078, while 7–0 gives 0.0156 and does not pass;
+- one loss and at least 10 wins, which takes at least 11 chains: 10–1 gives 0.0117, while 9–1 gives 0.0215 and does
+  not pass.
 
-**Without `claude_md` (D2):** the family has three comparisons, so Holm's first step needs p at most 0.0167. Then 7 of
-7 chains passes (p = 0.0156), and the minimum becomes 7 chains, not 8. With 8, 9 or 10 chains, every chain must still
-be won (8 of 9 gives 0.0391), and with 11 or 12 the counts above hold.
+With two or more losses, no comparison over at most 12 chains passes the first step (12–2 gives 0.0129). With 7 or
+fewer chains, none can. A comparison that misses the first step can still pass at Holm's later steps (p up to
+0.0167, 0.025 and 0.05), once the comparisons with smaller p-values have passed. More runs per chain sharpen each
+chain's verdict but do not change these counts.
+
+**Without `claude_md` (D2):** the family has three comparisons, so Holm's first step needs p at most 0.0167. Then no
+losses and at least 7 wins pass (7–0 gives p = 0.0156), and the minimum becomes 7 chains, not 8. One loss still needs
+at least 10 wins.
 
 **Stop rule (Owner):** with fewer than 8 qualified chains (fewer than 7 without `claude_md`), no primary comparison can
 pass, so the run is not paid for and the chain set is extended first (D7). With 8 to 10 chains (7 to 10 without
-`claude_md`), every chain must be won, and the owner decides whether to run or to extend first.
+`claude_md`), a comparison passes the first step only with no losses and at least 8 wins (7 without `claude_md`), and
+the owner decides whether to run or to extend first.
 
 ## Exclusions
 
