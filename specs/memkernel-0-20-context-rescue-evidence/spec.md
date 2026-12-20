@@ -25,8 +25,9 @@ origin:
 # Spec: measure the context rescue and the five context-rot effects (#170, #59 Phase 4)
 
 Status: **draft, 2026-12-19, third revision; every decision recorded 2026-12-20.** Under "Decisions (owner)": the
-owner accepted the recommendations on D1–D4, D6, D7, D9 and D10 on 2026-12-20, and D5's as provisional, to be
-confirmed after the pilot and before the full task set is written; D8 was settled on 2026-12-19. Nothing is built.
+owner accepted the recommendations on D1–D4, D6, D7, D9 and D10 on 2026-12-20, with D10's amendment (d), and D5's
+as provisional, to be confirmed after the pilot and before the full task set is written; D8 was settled on
+2026-12-19. Nothing is built.
 **Approving this spec authorizes no paid run:** the pilot, the calibration and the measured run each need the
 owner's approval of their spend, and the calibration and the measured run each need a preregistration, a budget and
 a spend limit.
@@ -170,8 +171,10 @@ a spend limit.
   - **PreCompact, PostCompact, SessionEnd:** from the hook ledger, which records each run's wall time in
     milliseconds and its stdout's length (a receipt schema bump). The ledger is the agent's own report: the report
     says so, and no primary comparison uses it.
-  - **Tokens:** after the run, the harness counts each injected block's tokens with the Messages API's
-    `count_tokens` endpoint for the run's model, outside the agent's sessions. Characters are kept beside them.
+  - **Tokens (D10 (d)):** after the run, the harness counts each SessionStart block's tokens with the Messages
+    API's `count_tokens` endpoint for the run's model, outside the agent's sessions, with its characters beside them.
+    The other hooks report time and characters, and tokens as "not applicable": Claude Code adds no other hook's
+    output to the model's context.
 - **FR-005 Repetition left after Phase 1 (`memkernel_fixed` only).** The harness copies the recall log out of each
   session's state directory. Per session, it counts the `ref_id`s shown more than once, by block (hook blocks, MCP
   `recall`), **separately before and after a compaction** (split at the stream's `compact_boundary`). Hook lines
@@ -276,7 +279,10 @@ a spend limit.
   effects that get their own tasks; this spec measures it on every session instead. (b) `lc-rot-middle` is dropped
   (FR-003): three of #59's effects get a group, plus the rescue; cost and latency is measured on every session, and
   lost in the middle is not measured. (c) Not measured: capture (#134, #147), which is off (D8), and #153's
-  supersede suggestions at retain and canonical hashing, which no group exercises.
+  supersede suggestions at retain and canonical hashing, which no group exercises. (d) **Amendment, accepted by the
+  owner on 2026-12-20:** #170 asks for injected tokens per block; tokens are counted for SessionStart blocks only,
+  since Claude Code adds no other hook's output to the context, and the other hooks report time, characters, and
+  tokens as "not applicable" (FR-004).
   **Recommendation, accepted by the owner on 2026-12-20:** accept these, and the report names them.
 
 ## Success Criteria
