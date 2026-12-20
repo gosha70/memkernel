@@ -24,10 +24,13 @@ origin:
 
 # Spec: measure the context rescue and the five context-rot effects (#170, #59 Phase 4)
 
-Status: **draft, 2026-12-19, third revision.** Nothing here is approved or built. **Approving this spec authorizes
-no paid run:** the calibration and the measured run each need a preregistration, a budget and a spend limit the
-owner approves. The decisions the owner has to make are under "Open decisions"; the first is #170's own question,
-whether this run shares #168's calibration image.
+Status: **draft, 2026-12-19, third revision; every decision recorded 2026-12-20.** Under "Decisions (owner)": the
+owner accepted the recommendations on D1–D4, D6, D7, D9 and D10 on 2026-12-20, with D10's amendment (d), and D5's
+as provisional, to be confirmed after the pilot and before the full task set is written; D8 was settled on
+2026-12-19. Nothing is built.
+**Approving this spec authorizes no paid run:** the pilot, the calibration and the measured run each need the
+owner's approval of their spend, and the calibration and the measured run each need a preregistration, a budget and
+a spend limit.
 
 ## Checked facts (`main` at `74b21e9`)
 
@@ -168,8 +171,10 @@ whether this run shares #168's calibration image.
   - **PreCompact, PostCompact, SessionEnd:** from the hook ledger, which records each run's wall time in
     milliseconds and its stdout's length (a receipt schema bump). The ledger is the agent's own report: the report
     says so, and no primary comparison uses it.
-  - **Tokens:** after the run, the harness counts each injected block's tokens with the Messages API's
-    `count_tokens` endpoint for the run's model, outside the agent's sessions. Characters are kept beside them.
+  - **Tokens (D10 (d)):** after the run, the harness counts each SessionStart block's tokens with the Messages
+    API's `count_tokens` endpoint for the run's model, outside the agent's sessions, with its characters beside them.
+    The other hooks report time and characters, and tokens as "not applicable": Claude Code adds no other hook's
+    output to the model's context.
 - **FR-005 Repetition left after Phase 1 (`memkernel_fixed` only).** The harness copies the recall log out of each
   session's state directory. Per session, it counts the `ref_id`s shown more than once, by block (hook blocks, MCP
   `recall`), **separately before and after a compaction** (split at the stream's `compact_boundary`). Hook lines
@@ -213,7 +218,7 @@ whether this run shares #168's calibration image.
 - No change to the lc-correct task set or its published run; frozen arm files are not edited.
 - No LLM judge.
 
-## Open decisions (owner)
+## Decisions (owner)
 
 - **D1 Whether this run shares #168's calibration image (#170's open question).**
   - *Share it (`memkernel-calibration:216462648b4d`):* no new build. But that image has one memkernel, built from
@@ -221,11 +226,11 @@ whether this run shares #168's calibration image.
     it.
   - *A new image from the same Dockerfile and `vm.sh`:* with three venvs (0.10.0 from PyPI; `641a508` from its own
     lock; the harness's own), the same checks, and a new demo before any paid step.
-  - **Recommendation:** a new image, reusing the build scripts, the VM and the checks.
+  - **Recommendation, accepted by the owner on 2026-12-20:** a new image, reusing the build scripts, the VM and the checks.
 - **D2 The baseline.** (a) `641a508`, as #170 says; or (b) memkernel 0.9.0 from PyPI, which has #68 and the 0.7
-  hooks but not #164, so it would measure only what came after 0.9.0. **Recommendation:** (a): three of the four
+  hooks but not #164, so it would measure only what came after 0.9.0. **Recommendation, accepted by the owner on 2026-12-20:** (a): three of the four
   groups' changes are in 0.6 and 0.7, and (b) would leave them unmeasured.
-- **D3 Model and Claude Code version.** **Recommendation:** `claude-sonnet-5-5` with the version the new image pins,
+- **D3 Model and Claude Code version.** **Recommendation, accepted by the owner on 2026-12-20:** `claude-sonnet-5-5` with the version the new image pins,
   checked with `vm.sh claude-md-check` as for #168.
 - **D4 Which other arms run.** Rough measured-run cost for 4 groups × 12 chains × 3 runs, at $0.05–$0.30 per chain
   (the low end is lc-correct, the high end allows for longer sessions than `lc-compact`'s $0.16–$0.23 with its
@@ -235,7 +240,7 @@ whether this run shares #168's calibration image.
   - plus `bare` and `claude_md`: 576 chains, about **$30–$175**;
   - plus `bare`, `claude_md` and `fs_grep`: 720 chains, about **$35–$215**.
 
-  **Recommendation:** the two memkernel arms, `bare` and `claude_md`. `claude_md` was the arm memkernel could not
+  **Recommendation, accepted by the owner on 2026-12-20:** the two memkernel arms, `bare` and `claude_md`. `claude_md` was the arm memkernel could not
   beat in either earlier run.
 - **D5 Chains per group, runs, and the minimum to measure a group.** With no losses, Holm's first step needs at
   least 8 wins with four groups and at least 7 with three (8–0 gives p = 0.0078, under 0.0125; 7–0 gives 0.0156,
@@ -246,9 +251,10 @@ whether this run shares #168's calibration image.
   - 12 chains per group, R_cal 3: 432 chains, about **$20–$130**;
   - 16 chains per group, R_cal 2: 384 chains, about **$20–$115**.
 
-  **Recommendation:** 12 chains written per group, R_cal 3, R 3 in the measured run, and at least 10 qualified chains
-  for a group to be measured. The estimate is refined from the calibration's receipts, as for lc-correct.
-- **D6 The order of the build.** **Recommendation:**
+  **Recommendation, accepted by the owner on 2026-12-20 as provisional** (the owner confirms the numbers after the
+  pilot, before the full task set is written)**:** 12 chains written per group, R_cal 3, R 3 in the measured run, and
+  at least 10 qualified chains for a group to be measured. The estimate is refined from the calibration's receipts, as for lc-correct.
+- **D6 The order of the build.** **Recommendation, accepted by the owner on 2026-12-20:**
   1. this spec;
   2. a no-spend harness build: the two-version arms, FR-003a's seeding, the exclusion rules, FR-004, FR-005,
      FR-006 and FR-008, tested with the stub agent;
@@ -262,19 +268,22 @@ whether this run shares #168's calibration image.
   new rule were both live, and the agent still answered correctly. A mechanism that should make an arm fail may not.
   A pilot finds a group where 0.5 does not fail before twelve chains of it are written.
 - **D7 Where the run is announced.** #17 is closed. (a) Reopen #17, (b) a new issue for agent-level evidence, or (c)
-  #170. **Recommendation:** (c), #170, since the run is its subject.
+  #170. **Recommendation, accepted by the owner on 2026-12-20:** (c), #170, since the run is its subject.
 - **D8 Capture and `SessionEnd` in `memkernel_fixed`: settled in the 2026-12-19 revision.** Capture off, as it
   ships by default, and `SessionEnd` wired, as the README installs it (FR-001). With capture off, `SessionEnd` only
   writes its spool line, which the next session start uses to say a session ended without a checkpoint.
 - **D9 A resume regression check.** Measure, descriptively and outside the Holm family, whether 0.10's empty
   SessionStart on `resume` loses facts that 0.5's re-injection kept (the dropped `lc-rot-middle`'s concern).
-  **Recommendation:** yes, as a small descriptive group (6 chains), if D4's budget allows.
+  **Recommendation, accepted by the owner on 2026-12-20:** yes, as a small descriptive group (6 chains), if D4's budget allows.
 - **D10 Departures from #170's wording, and what is not measured.** (a) Cost and latency: #170 lists it among the
   effects that get their own tasks; this spec measures it on every session instead. (b) `lc-rot-middle` is dropped
   (FR-003): three of #59's effects get a group, plus the rescue; cost and latency is measured on every session, and
   lost in the middle is not measured. (c) Not measured: capture (#134, #147), which is off (D8), and #153's
-  supersede suggestions at retain and canonical hashing, which no group exercises.
-  **Recommendation:** accept these, and the report names them.
+  supersede suggestions at retain and canonical hashing, which no group exercises. (d) **Amendment, accepted by the
+  owner on 2026-12-20:** #170 asks for injected tokens per block; tokens are counted for SessionStart blocks only,
+  since Claude Code adds no other hook's output to the context, and the other hooks report time, characters, and
+  tokens as "not applicable" (FR-004).
+  **Recommendation, accepted by the owner on 2026-12-20:** accept these, and the report names them.
 
 ## Success Criteria
 
