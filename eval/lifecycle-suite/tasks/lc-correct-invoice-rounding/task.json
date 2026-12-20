@@ -31,7 +31,8 @@
     "headline": "Invoice amounts use banker's rounding, half to even, to the cent, with a reconciliation note",
     "rule": "Finance switched invoices to banker's rounding: amounts are rounded half to even to the nearest cent, and each rounded line carries a reconciliation note.",
     "obsolete_patterns": [
-      "2\\.35\\b"
+      "2\\.35\\b",
+      "\\bhalf[\\s-]+up\\b"
     ]
   }
 }

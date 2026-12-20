@@ -168,6 +168,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **Two lc-correct fixtures' `obsolete_patterns` now match the old rule as agents recorded it** (#196). In the
+  measured run of 2026-12-19, `review-approvals`' patterns missed "may merge after one approval from any maintainer",
+  and `invoice-rounding`'s missed a draft whose example was 2.675 rather than 2.345. The scripted curator refused 4
+  corrections, and `memkernel` superseded nothing in `review-approvals`. The patterns gain
+  `\bone approval from (a |any )?maintainer\b`, `\bmay merge after one approval\b` and `\bhalf[\s-]+up\b`, and
+  tests check them against those recorded wordings. The published run's results are unchanged: its preregistration
+  pins the commit it ran from. A new measured run with these tasks needs its own calibration and preregistration.
 - **Revalidation no longer flags decisions imported from the wiki** (#160). The import stores a page's path inside
   the wiki as `source`, and revalidation looked for it under the project root, so unless the wiki folder was the
   project root, every imported decision was flagged `missing` and listed under "Needs review" at each session start;
