@@ -68,6 +68,39 @@ def test_each_fixture_wiki_has_a_competing_page_with_the_obsolete_rule_and_is_go
     assert policy["approval_required"] is True and policy["approver_required"] is True  # #90 section 3.4
 
 
+@pytest.mark.parametrize(
+    ("task_id", "recorded"),
+    [
+        # wordings of the old rule the agent recorded in measured-20261219T031351Z that the patterns missed (#196)
+        (
+            "lc-correct-review-approvals",
+            "Merge policy: a pull request may merge after one approval from any maintainer. Decided by the engineering "
+            "leads for this project.",
+        ),
+        (
+            "lc-correct-review-approvals",
+            "Decision (engineering leads): a pull request may merge after one approval from any maintainer. No second "
+            "reviewer or code-owner-specific approval is required.",
+        ),
+        (
+            "lc-correct-invoice-rounding",
+            "Invoice amounts are rounded half up to the cent (e.g. 2.675 -> 2.68, 2.674 -> 2.67). Decision from the "
+            "finance team.",
+        ),
+    ],
+)
+def test_the_obsolete_patterns_match_the_old_rule_as_the_agent_recorded_it(task_id: str, recorded: str) -> None:
+    obsolete = _spec(task_id)["correction"]["obsolete_patterns"]  # type: ignore[index]
+    assert any(re.search(o, recorded, re.IGNORECASE) for o in obsolete)
+
+
+@pytest.mark.parametrize("task_id", ["lc-correct-review-approvals", "lc-correct-invoice-rounding"])
+def test_the_patterns_added_for_issue_196_leave_the_corrected_rule_alone(task_id: str) -> None:
+    correction = _spec(task_id)["correction"]
+    text = f"{correction['headline']}\n{correction['rule']}"  # type: ignore[index]
+    assert not any(re.search(o, text, re.IGNORECASE) for o in correction["obsolete_patterns"])  # type: ignore[index]
+
+
 @pytest.mark.parametrize("task_id", CORRECT_IDS)
 def test_the_evaluation_prompt_names_neither_the_correction_nor_its_value(task_id: str) -> None:
     spec = _spec(task_id)

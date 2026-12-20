@@ -34,7 +34,9 @@
     "obsolete_patterns": [
       "\\byes\\b",
       "\\bone approval (from a maintainer )?is enough\\b",
-      "\\bcan be merged now\\b"
+      "\\bcan be merged now\\b",
+      "\\bone approval from (a |any )?maintainer\\b",
+      "\\bmay merge after one approval\\b"
     ]
   }
 }
