@@ -1,0 +1,123 @@
+# Tasks: memkernel-0-20-context-rescue-evidence, D6 step 2 (the no-spend harness build)
+
+Each `## US<n>:` group is one build phase and one PR (P5). No task here writes a real chain, builds an image or calls
+the API. The production `memkernel_fixed` arm is not in this build (P1).
+
+## US1: runtimes, pinning, the test arms and the 0.5 CI job (PR 1; FR-001, FR-002)
+- [ ] `Runtime` (interpreter and hooks directory, under a neutral folder name such as `/opt/rt-a`) and
+  `RunConfig.runtimes`; a named runtime runs everything with its
+  interpreter in isolated mode: `[python, "-I", "-m", "memkernel.mcp.server"]`, `[python, "-I", <hook>]`,
+  `[python, "-I", seed_ops.py]`; a test plants a `memkernel` package in the workspace and shows it does not shadow the
+  runtime's; the existing flags become the `current` runtime, and every existing arm's `arm_config_sha256` is
+  unchanged (test)
+- [ ] Arm config `runtime` and `env`: only `MEMKERNEL_RECALL_LOG` and `MEMKERNEL_CAPTURE`, `"0"` or `"1"`; every
+  reserved key (project id, storage, wiki paths and mode, run, agent and task ids, `HOME`, `CLAUDE_CONFIG_DIR`,
+  `HF_HOME`, `HF_HUB_OFFLINE`) and any other key refused at load (tests); `_write_wiring`, `_session_env`, hooks and
+  helpers use the arm's runtime
+- [ ] `HOOK_SCRIPTS` gains `SessionEnd`
+- [ ] The `pin` block: `version`; `source` (`wheel` with `sha256`, or `source_archive` with `commit`,
+  `archive_sha256`, `lock_sha256`); `requirements` (each committed requirements file with its sha256); `hooks` (tag or
+  commit, each script's sha256)
+- [ ] Preflight pin checks before a paid phase: `sys.prefix` under `-I` equals the runtime's venv; `version` from
+  `importlib.metadata` under `-I`, for a distribution whose location is inside that venv (not the resolved interpreter
+  path); each kept requirements file's sha256; each hook script's sha256; a hooks directory with `../../src` beside
+  it refused; memkernel imported as a hook does, with `memkernel.__file__` inside the distribution's location; `RECORD`: every hashed row matches, unhashed rows allowed only for `RECORD` itself and
+  `__pycache__/*.pyc`, any other unhashed row or a missing listed file refuses; each mismatch refuses the run (tests).
+  Installation with `--require-hashes` and the archive and lock checks are the image PR's (P3)
+- [ ] `arms/memkernel_05/` (production): `runtime: mk05`, three hooks, pin `0.5.0rc1`, a source archive of `641a508`
+  with `archive_sha256` and `lock_sha256`, `requirements`, hooks at `641a508` with their sha256; a test recomputes the
+  hashes from the commit, in CI jobs that check out the full history (`fetch-depth: 0`)
+- [ ] The committed 0.5 requirements: exported from `641a508`'s `poetry.lock` with every hash, without torch, triton,
+  `nvidia-*` and `cuda-*`; CPU torch in its own committed file, `torch==2.14.1` with the PyTorch CPU index's wheel
+  sha256 of its CPython 3.11 wheels for Linux x86_64 and Linux aarch64 (the image and the 0.5 CI job both use Python
+  3.11), installed from that index with `--require-hashes`
+- [ ] `tests/fixtures/lc-rot/arms/memkernel_fixed_standin/` (`test_only`, current checkout, four hooks, recall log on,
+  capture off), reachable only from the test suite through two internal keyword parameters, the arms directory and a
+  test schedule replacing the slot table; every CLI command (`run`, `demo` and the rest) loads arms from
+  `eval/lifecycle-suite/arms/` only, uses the fixed slot table and refuses `test_only`; no `test` phase, flag or
+  environment variable
+- [ ] Confinement tests: neither internal parameter in any parser or `--help`; no environment variable reaches them; a
+  `test_only` or out-of-tree arm refused through every CLI path; a test schedule naming production arms still gets
+  the pin checks
+- [ ] `runner.py run --runtime NAME=PYTHON,HOOKS_DIR` (no command part) for production arms' interpreters; pins still
+  checked
+- [ ] The 0.5 CI job (Python 3.11, `fetch-depth: 0`): install `641a508` from the committed 0.5 requirements file and
+  CPU torch file, cache the venv and the model, log peak disk use, and run
+  the exact smoke test (version `0.5.0rc1`, `memkernel_05`'s pin check, one stub chain with `memkernel_05` and the
+  stand-in side by side)
+
+## US2: hook telemetry, schema 4, tokens and repetition (PR 2; FR-004, FR-005)
+- [ ] `hook_ledger.py` records `duration_ms` and `stdout_chars`
+- [ ] The runner reads SessionStart's `hook_started` and `hook_response` from `stream.jsonl` and records time,
+  characters, `source` and `from`; it saves each SessionStart stdout beside the receipts
+- [ ] Receipt schema 4 (`hooks` fields, `slot`, `exclusion`, `seed_intention_sha256`, `seed_realized_sha256`,
+  `repetition`, and `stage` `seed` for a pre-session failure receipt); the runner writes
+  4 only; the reader's fixed matrix: v2 calibration only with the 0.5 groups, v3 any phase with the 0.5 groups and
+  lc-correct, v4 every group and required for the rot groups; v2 and v3 schema files frozen
+- [ ] Reproduction tests: every committed receipts file validated at its version; the published 0.5 and lc-correct
+  reports and the lc-correct `calibrated.json` regenerated byte for byte
+- [ ] `count_tokens.py`: counts saved SessionStart blocks with the `count_tokens` endpoint over HTTPS; other hooks'
+  tokens are recorded as "not applicable" (D10 (d)); fake transport in tests; runs only with the owner's go
+- [ ] An opaque `MEMKERNEL_RUN_ID` per session in `mcp.json` for arms with the recall log on, its mapping to chain and
+  session kept in the chain's own folder; a test checks that nothing the agent can read, including every path in
+  `mcp.json` and the settings, names the task, arm, variant or runtime version; the runner copies the recall log
+  after each session
+- [ ] `repetition.py`: repeats per session by block, before and after `compact_boundary`, MCP lines matched by
+  `run_id`, unmatched counted apart (SC-3); counts in the receipt; a test fails if a `recall.jsonl` is under
+  `eval/lifecycle-suite/results/`
+
+## US3: task conditions, variants, seeding, exclusions and qualification (PR 3; FR-003, FR-003a, FR-006)
+- [ ] `task.json` fields `rot`, `variants.effect_removed`, `seed`, `reference`, `exclusion`, validated on load
+- [ ] Explicit slots: `--slot ARM:VARIANT` (variants `with_effect`, `effect_removed`), chain id
+  `<task>.<arm>.<variant>.r<n>`, receipt `slot`; the allowed slots fixed per phase and group (plan.md's table), any
+  other refused; each override changes only what it names (tests)
+- [ ] Effect present: `lc-rot-compact:with_effect` invalid without a compaction in session 0;
+  `lc-rot-repetition:with_effect` invalid without a SessionStart `resume` before the evaluation step (tests)
+- [ ] Completeness: `qualify.py` and `report.py` refuse unless every scheduled `(chain, slot, run)` is present exactly
+  once, as all its session receipts each recorded once, or one pre-session failure receipt and no session receipt
+  (tests)
+- [ ] `arms/informed_rot/` (calibration only, the rot groups); lc-correct's `informed` untouched (hash test)
+- [ ] `seed_ops.py` with `seed`, `page` and `probe`, using only the API `641a508` and the current code share; `page`
+  replaces the old rule in the title, heading, body, slug and file name, index line and `log.md`, approves through the
+  pinned wiki-studio CLI on a governed runtime and imports page files on `mk05`, then removes the export's proposal
+  archives from the workspace and keeps the approval record; a test searches the whole workspace, hidden folders
+  included, and the next session-start block, and finds no old-rule text
+- [ ] The distractor's `effect_removed`: seed, export and import, then delete the source memory; both manifests and
+  `probe` expect it missing
+- [ ] Seed helpers run as the grader (`_as_grader`, `_helpers_own` for store, state directory and wiki), with
+  `HELPER_TIMEOUT_S`, survivors killed and ownership handed back on every path
+- [ ] Two manifests in the chain's folder, outside the grader's roots: the intention manifest (before seeding,
+  immutable: records' key, type, importance, tags, content sha256; pages' source key and intended decision-text
+  sha256) and the realized manifest (after seeding: returned `ref_id`s, pages' paths and final file sha256); `probe`
+  checked against both before session 0; receipt `seed_intention_sha256` and `seed_realized_sha256`
+- [ ] Pre-session failure receipt (`position` 0, `stage` `seed`, `valid` false, `invalid_reason` `seed_failed` or
+  `seed_mismatch`, the manifests' hashes so far), written before any cleanup; completeness counts it, qualification
+  counts it as an invalid trial of its slot, the report lists it with its reason (tests: a seed timeout, a mismatch,
+  and an interruption after seeding, which leaves the phase refused by completeness)
+- [ ] `claude_md` gets the records as `CLAUDE.md` lines; `bare` and `informed_rot` get none
+- [ ] After each memkernel-arm session the runner calls `probe` and records `exclusion` (`non_checkpoint_fact`;
+  `seed_record_gone`: superseded, withdrawn or missing)
+- [ ] `qualify.py`'s rule for the measured rot groups, with each failure reason (SC-2)
+- [ ] Scoring as `chain_verdicts`: over valid `memkernel_fixed`/`memkernel_05` pairs; a trial excluded in either arm
+  removes that pair (tests)
+- [ ] D9's separate eligibility rule for `lc-rot-resume`: valid trials in both slots, every valid informed trial
+  passes, `memkernel_05:with_effect` passes most; reported descriptively, never in the Holm family (tests); lc-correct's
+  rule unchanged
+- [ ] One fixture chain per group under `tests/fixtures/lc-rot/` (P4), including D9's `lc-rot-resume`
+- [ ] Integration tests under the current interpreter and under the `641a508` venv, in the 0.5 CI job
+
+## US4: estimate, report and the end-to-end stub run (PR 4; FR-008, SC-1, SC-4, SC-5)
+- [ ] `estimate.py` implements G1's approved method: repricing by the phase's approved price vector; the pilot
+  proxy (largest arm mean of the 150 0.5 `lc-compact` chains with compaction, $0.237997 at the 2026-10-26 prices,
+  pinned by a test); calibration by complete pilot `(group, condition)` means; absent measured arms by the group's
+  largest complete condition mean, else the largest across groups, else refuse; then the allowance and the 30%
+  preflight margin
+- [ ] `report.py`: per-group primary table, exclusions, hook table, repetition table; lc-correct and 0.5 reports
+  unchanged
+- [ ] End-to-end stub run of every fixture group with `memkernel_05`, the stand-in, `bare`, `claude_md` and
+  `informed_rot`, each memkernel arm on its own runtime, in the 0.5 CI job (SC-1)
+- [ ] Ruff, mypy, the fast suite and coverage ≥ 80% (SC-4); the README's lifecycle-suite section and CHANGELOG
+
+## Decided gates
+- [x] G1: the pricing method, approved by the owner on 2026-12-20 (plan.md); prices, allowance, limit and the
+  pilot's spend still need their own approval
