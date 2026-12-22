@@ -1,0 +1,6 @@
+# memkernel_05's CPU torch: the version 641a508's poetry.lock pins, CPython 3.11 wheels from the PyTorch CPU index
+# (https://download.pytorch.org/whl/cpu), for Linux x86_64 (CI) and Linux aarch64 (the VM image). Install with
+# `pip install --no-deps --require-hashes --index-url https://download.pytorch.org/whl/cpu -r <this file>`.
+torch==2.14.1 \
+    --hash=sha256:5e38154c8896d426a5df58bf2276b603e82184dfae4f54d77dbb212f36e34f37 \
+    --hash=sha256:36a03a3f87ec875ca39c8e29eccbaf0fc704605f78a3f7f179f157048c3c395e

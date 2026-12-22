@@ -65,6 +65,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0  # tests/unit/test_lifecycle_runtimes.py recomputes memkernel_05's pin from 641a508
       - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
@@ -94,6 +96,52 @@ jobs:
           files: coverage.xml
           fail_ci_if_error: false
           token: ${{ secrets.CODECOV_TOKEN }}
+
+  lifecycle-05:
+    # memkernel-0-20 P2: the exact 0.5 runtime (641a508), installed from the committed, hashed files: its version, its
+    # pin check, its MCP server's initialize and its session-start hook. The default test job is unchanged.
+    name: Lifecycle 0.5 runtime
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0  # install_runtime_mk05.sh and the pin test recompute 641a508's hashes
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"  # the CPU torch file's hashes are CPython 3.11 wheels
+      - uses: snok/install-poetry@v1
+      - name: Free runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo docker image prune --all --force > /dev/null 2>&1 || true
+      - name: Sample disk use every 5 seconds
+        run: |
+          nohup bash -c 'while true; do df --output=used -BM / | tail -1 | tr -dc 0-9; echo; sleep 5; done' \
+            > "$RUNNER_TEMP/disk-used-mib.log" 2>/dev/null &
+      - name: Restore the 0.5 venv
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/rt-a/venv
+          key: mk05-venv-${{ runner.os }}-py311-${{ hashFiles('eval/lifecycle-suite/arms/memkernel_05/*') }}
+      - name: Restore the embedding model
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-all-MiniLM-L6-v2-${{ runner.os }}
+      - run: poetry install --no-interaction
+      - name: Install the 0.5 runtime from the committed files
+        run: PYTHON=python bash eval/lifecycle-suite/install_runtime_mk05.sh "$RUNNER_TEMP/rt-a"
+      - name: Smoke test the 0.5 runtime
+        env:
+          MK05_RUNTIME: ${{ runner.temp }}/rt-a
+        run: |
+          poetry run pytest -p no:cacheprovider -v \
+            tests/integration/test_lifecycle_runtime_mk05.py tests/unit/test_lifecycle_runtimes.py
+      - name: Peak disk use
+        if: always()
+        run: |
+          echo "peak disk used: $(sort -n "$RUNNER_TEMP/disk-used-mib.log" | tail -1) MiB"
+          df -h / | tail -1
 
   security:
     name: Security Scan

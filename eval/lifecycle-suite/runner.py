@@ -47,6 +47,7 @@ from records import (
     CONNECTED_STATUSES,
     SCHEMA_VERSION,
     StreamSummary,
+    load_schema,
     render_transcript,
     sha256_bytes,
     sha256_text,
@@ -70,6 +71,7 @@ HOOK_SCRIPTS = {
     "SessionStart": "session-start.py",
     "PreCompact": "pre-compact.py",
     "PostCompact": "post-compact.py",
+    "SessionEnd": "session-end.py",  # memkernel 0.7 and later (#59 D9); no arm before memkernel-0-20 wires it
 }
 BASE_TOOLS = ("Read", "Grep", "Glob", "Bash", "Write", "Edit")
 ARM_NAMES = (
@@ -84,6 +86,32 @@ ARM_NAMES = (
     "memkernel_governed_oracle",  # its upper bound, the oracle curator (decision B6)
     "informed",  # the calibration's informed reference (decision B3)
 )
+# Arms on their own pinned memkernel runtime (memkernel-0-20-context-rescue-evidence FR-002): the CLI runs them, the
+# demo does not, since it has no such runtime.
+RUNTIME_ARM_NAMES = ("memkernel_05",)
+CURRENT_RUNTIME = "current"  # the run's --memkernel-cmd, --memkernel-python and --hooks-dir, as before memkernel-0-20
+MCP_MODULE = "memkernel.mcp.server"  # a named runtime runs its server as `python -I -m` this module
+PIN_REQUIREMENTS_DIR = "requirements"  # beside a named runtime's venv: the hashed files it was installed from
+# The only settings an arm's `env` may set (memkernel-0-20 plan §1), each "0" or "1"; everything else is the harness's.
+EXPERIMENT_ENV_KEYS = ("MEMKERNEL_RECALL_LOG", "MEMKERNEL_CAPTURE")
+EXPERIMENT_ENV_VALUES = ("0", "1")
+RESERVED_ENV_KEYS = (
+    "MEMKERNEL_PROJECT_ID",
+    "MEMKERNEL_CHROMA_PERSIST_PATH",
+    "MEMKERNEL_STATE_DIR",
+    "MEMKERNEL_PROJECT_ROOT",
+    "MEMKERNEL_WIKI_DIR",
+    "MEMKERNEL_WIKI_MODE",
+    "MEMKERNEL_WIKI_PROPOSALS_DIR",
+    "MEMKERNEL_RUN_ID",
+    "MEMKERNEL_AGENT_ID",
+    "MEMKERNEL_TASK_ID",
+    "HOME",
+    "CLAUDE_CONFIG_DIR",
+    "HF_HOME",
+    "HF_HUB_OFFLINE",
+)
+PIN_SOURCE_KEYS = {"wheel": ("sha256",), "source_archive": ("commit", "archive_sha256", "lock_sha256")}
 CORRECT_GROUP = "lc-correct"
 CORRECT_CALIBRATION_ARMS = ("bare", "informed")  # FR-003: the only arms an lc-correct calibration runs and grades
 CORRECTION_BRIEF_TOKEN = "{correction_brief}"
@@ -128,6 +156,10 @@ class Arm:
     carry: tuple[str, ...] = ()  # workspace paths kept from the previous session besides the shared artifact
     wiki_governed: bool = False  # MEMKERNEL_WIKI_MODE=governed, proposals beside the wiki; gate check at the end
     phases: tuple[str, ...] = ()  # empty: every phase; otherwise the only phases this arm may run in
+    runtime: str = CURRENT_RUNTIME  # memkernel-0-20 FR-001, FR-002: the memkernel runtime this arm runs on
+    env: tuple[tuple[str, str], ...] = ()  # experiment-owned settings only (EXPERIMENT_ENV_KEYS)
+    pin: dict[str, Any] | None = None  # a production arm on a named runtime: what preflight checks (plan §1)
+    test_only: bool = False  # loaded only from the test suite's arms folder; refused by every CLI path and paid phase
 
     def runs_on(self, task: Task) -> bool:
         return not self.groups or task.group in self.groups
@@ -145,6 +177,16 @@ def load_arm(name: str, arms_dir: Path = ARMS_DIR) -> Arm:
             raise ValueError(f"{name}: {config['curator_policy']} does not match its pinned curator_policy_sha256")
         hashed += b"\0" + policy  # arms without a policy keep the hash they always had
     persist = config["persist"]
+    env = _arm_env(name, config.get("env", {}))
+    runtime = str(config.get("runtime", CURRENT_RUNTIME))
+    test_only = bool(config.get("test_only", False))
+    if test_only and arms_dir.resolve() == ARMS_DIR.resolve():
+        raise ValueError(f"{name}: a test-only arm is not a production arm; it belongs in the test suite's fixtures")
+    pin = config.get("pin")
+    if runtime != CURRENT_RUNTIME and not test_only:
+        _check_pin_shape(name, pin)
+    elif pin is not None:
+        raise ValueError(f"{name}: only a production arm on a named runtime carries a pin")
     return Arm(
         name=name,
         persist_workspace=bool(persist["workspace"]),
@@ -160,7 +202,51 @@ def load_arm(name: str, arms_dir: Path = ARMS_DIR) -> Arm:
         carry=tuple(config.get("carry", [])),
         wiki_governed=bool(config.get("wiki_governed", False)),
         phases=tuple(config.get("phases", [])),
+        runtime=runtime,
+        env=env,
+        pin=pin,
+        test_only=test_only,
     )
+
+
+def _arm_env(name: str, raw: object) -> tuple[tuple[str, str], ...]:
+    """An arm's `env`: only EXPERIMENT_ENV_KEYS, each "0" or "1"; a reserved or unknown key is refused at load."""
+    if not isinstance(raw, dict):
+        raise ValueError(f"{name}: env must be an object")
+    for key, value in raw.items():
+        if key in RESERVED_ENV_KEYS:
+            raise ValueError(f"{name}: env may not set {key}: the harness sets it")
+        if key not in EXPERIMENT_ENV_KEYS:
+            raise ValueError(f"{name}: env may set only {', '.join(EXPERIMENT_ENV_KEYS)}, not {key}")
+        if value not in EXPERIMENT_ENV_VALUES:
+            raise ValueError(f'{name}: env {key} must be "0" or "1", not {value!r}')
+    return tuple(sorted(raw.items()))
+
+
+def _check_pin_shape(name: str, pin: object) -> None:
+    """A production arm on a named runtime pins version, source, requirements and hooks (memkernel-0-20 plan §1)."""
+    if not isinstance(pin, dict) or set(pin) != {"version", "source", "requirements", "hooks"}:
+        raise ValueError(f"{name}: an arm on a named runtime needs a pin with version, source, requirements and hooks")
+    source = pin["source"]
+    kind = source.get("kind") if isinstance(source, dict) else None
+    if kind not in PIN_SOURCE_KEYS or set(source) != {"kind", *PIN_SOURCE_KEYS[kind]}:
+        raise ValueError(f"{name}: pin source must be a wheel (sha256) or a source_archive (commit, archive_sha256, "
+                         "lock_sha256)")  # fmt: skip
+    hooks = pin["hooks"]
+    if not isinstance(hooks, dict) or set(hooks) != {"ref", "files"} or not hooks["files"]:
+        raise ValueError(f"{name}: pin hooks needs ref and files")
+    if not isinstance(pin["requirements"], dict) or not pin["requirements"]:
+        raise ValueError(f"{name}: pin requirements needs at least one file")
+
+
+@dataclass(frozen=True)
+class Runtime:
+    """A named memkernel runtime (memkernel-0-20 FR-001, FR-002): an interpreter in its own venv and a hooks folder.
+    Everything it runs uses that interpreter in isolated mode, so its MCP command cannot be substituted."""
+
+    name: str
+    python: str
+    hooks_dir: Path
 
 
 @dataclass(frozen=True)
@@ -325,10 +411,45 @@ class RunConfig:
     ops_script: Path = SUITE_DIR / "memkernel_ops.py"  # in the image, the grader-readable copy in the agent tools
     agent_uid: int | None = None
     agent_gid: int | None = None
+    runtimes: dict[str, Runtime] = field(default_factory=dict)  # named runtimes (--runtime), memkernel-0-20 FR-002
 
 
-def _ops_command(cfg: RunConfig) -> tuple[str, ...]:
-    return cfg.ops_command or (cfg.memkernel_python, str(cfg.ops_script))
+def _runtime(arm: Arm, cfg: RunConfig) -> Runtime | None:
+    """The arm's named runtime, or None for the run's own memkernel (the `current` runtime)."""
+    if arm.runtime == CURRENT_RUNTIME:
+        return None
+    try:
+        return cfg.runtimes[arm.runtime]
+    except KeyError:
+        raise SystemExit(
+            f"{arm.name} runs on the runtime {arm.runtime!r}; pass --runtime {arm.runtime}=PYTHON,HOOKS_DIR"
+        ) from None
+
+
+def _ops_command(cfg: RunConfig, arm: Arm | None = None) -> tuple[str, ...]:
+    if cfg.ops_command:
+        return cfg.ops_command
+    runtime = _runtime(arm, cfg) if arm is not None else None
+    if runtime is not None:
+        return (runtime.python, "-I", str(cfg.ops_script))
+    return (cfg.memkernel_python, str(cfg.ops_script))
+
+
+def _mcp_server(arm: Arm, cfg: RunConfig) -> dict[str, Any]:
+    """The MCP server's command: the run's --memkernel-cmd, or a named runtime's interpreter in isolated mode."""
+    runtime = _runtime(arm, cfg)
+    if runtime is None:
+        return {"command": cfg.memkernel_cmd, "args": []}
+    return {"command": runtime.python, "args": ["-I", "-m", MCP_MODULE]}
+
+
+def _hook_target(arm: Arm, cfg: RunConfig, event: str) -> list[str]:
+    if cfg.hook_command_override:
+        return list(cfg.hook_command_override)
+    runtime = _runtime(arm, cfg)
+    if runtime is None:
+        return [cfg.memkernel_python, str(cfg.hooks_dir / HOOK_SCRIPTS[event])]
+    return [runtime.python, "-I", str(runtime.hooks_dir / HOOK_SCRIPTS[event])]
 
 
 def _as_grader(cmd: list[str]) -> list[str]:
@@ -383,7 +504,9 @@ def _instruction_file(arm: Arm, dirs: SessionDirs, brief: str | None = None) -> 
     return path
 
 
-def _memkernel_env(dirs: SessionDirs, chain_id: str, cfg: RunConfig, governed: bool = False) -> dict[str, str]:
+def _memkernel_env(
+    dirs: SessionDirs, chain_id: str, cfg: RunConfig, governed: bool = False, extra: tuple[tuple[str, str], ...] = ()
+) -> dict[str, str]:
     assert dirs.store is not None
     env = {
         "MEMKERNEL_PROJECT_ID": f"lc_{sha256_text(chain_id + '/' + dirs.namespace)[:16]}",
@@ -398,6 +521,7 @@ def _memkernel_env(dirs: SessionDirs, chain_id: str, cfg: RunConfig, governed: b
     if governed:  # the composition arms (FR-004): exports go through the gate, proposals sit where the curator's do
         env["MEMKERNEL_WIKI_MODE"] = "governed"
         env["MEMKERNEL_WIKI_PROPOSALS_DIR"] = str(dirs.workspace / GOVERNED_PROPOSALS_DIR)
+    env.update(extra)  # the arm's experiment-owned settings; load_arm refused anything the harness sets above
     if cfg.shared_cache is not None:
         env["HF_HOME"] = str(cfg.shared_cache / "huggingface")
         # The cache is the model's only source: never contact the Hub, so the embedding model cannot change
@@ -411,19 +535,15 @@ def _write_wiring(
 ) -> list[str]:
     args: list[str] = []
     if arm.mcp:
-        server_env = _memkernel_env(dirs, chain_id, cfg, arm.wiki_governed)
-        mcp = {"mcpServers": {"memkernel": {"command": cfg.memkernel_cmd, "args": [], "env": server_env}}}
+        server_env = _memkernel_env(dirs, chain_id, cfg, arm.wiki_governed, arm.env)
+        mcp = {"mcpServers": {"memkernel": {**_mcp_server(arm, cfg), "env": server_env}}}
         mcp_path = dirs.root / "mcp.json"
         mcp_path.write_text(json.dumps(mcp, indent=2), encoding="utf-8")
         args += ["--mcp-config", str(mcp_path), "--strict-mcp-config"]
     if arm.hooks:
         hooks: dict[str, Any] = {}
         for event in arm.hooks:
-            target = (
-                list(cfg.hook_command_override)
-                if cfg.hook_command_override
-                else [cfg.memkernel_python, str(cfg.hooks_dir / HOOK_SCRIPTS[event])]
-            )
+            target = _hook_target(arm, cfg, event)
             command = [
                 sys.executable,
                 str(cfg.ledger_script),
@@ -456,7 +576,8 @@ def _session_env(arm: Arm, dirs: SessionDirs, chain_id: str, cfg: RunConfig) -> 
     env = {key: os.environ[key] for key in ENV_PASSTHROUGH if key in os.environ}
     env.update({"HOME": str(dirs.home), "CLAUDE_CONFIG_DIR": str(dirs.config)})
     if arm.persist_store:
-        env.update(_memkernel_env(dirs, chain_id, cfg, arm.wiki_governed))  # hooks read the server's MEMKERNEL_*
+        # hooks read the server's MEMKERNEL_*
+        env.update(_memkernel_env(dirs, chain_id, cfg, arm.wiki_governed, arm.env))
     return env
 
 
@@ -472,7 +593,7 @@ def _ops(arm: Arm, dirs: SessionDirs, chain_id: str, cfg: RunConfig) -> curator.
     def call(*args: str) -> dict[str, Any]:
         try:
             completed = subprocess.run(
-                _as_grader([*_ops_command(cfg), *args]),
+                _as_grader([*_ops_command(cfg, arm), *args]),
                 cwd=dirs.workspace,
                 env=env,
                 capture_output=True,
@@ -1123,6 +1244,113 @@ def check_library_pin(arm: Arm, python: str) -> None:
         raise SystemExit(f"{arm.name}: {python} has {found}, the arm is frozen at wiki-studio {version}")
 
 
+# Run by a named runtime's interpreter in isolated mode, from its hooks folder, as a hook imports memkernel: where the
+# interpreter's prefix is, which memkernel distribution it has, whether every file that distribution's RECORD lists
+# is intact, and which memkernel package an import loads (memkernel-0-20 plan §1). Standard library only.
+RUNTIME_PROBE_CODE = """
+import base64, csv, hashlib, importlib.metadata as md, io, json, os, sys
+out = {"prefix": sys.prefix}
+try:
+    dist = md.distribution("memkernel")
+except md.PackageNotFoundError:
+    print(json.dumps({**out, "error": "no memkernel distribution"}))
+    raise SystemExit(0)
+out["version"] = dist.version
+out["location"] = str(dist.locate_file(""))
+problems = []
+record = dist.read_text("RECORD")  # read directly: newer importlib.metadata leaves missing files out of dist.files
+if not record:
+    problems.append("the distribution has no RECORD")
+for row in csv.reader(io.StringIO(record or "")):
+    if not row or not row[0]:
+        continue
+    rel, digest = row[0], (row[1] if len(row) > 1 else "")
+    parts = rel.replace(chr(92), "/").split("/")
+    if not digest:
+        is_record = parts[-1] == "RECORD" and len(parts) > 1 and parts[-2].endswith(".dist-info")
+        if is_record or (rel.endswith(".pyc") and "__pycache__" in parts):
+            continue
+        problems.append(f"{rel}: listed without a hash")
+        continue
+    path = dist.locate_file(rel)
+    if not os.path.isfile(path):
+        problems.append(f"{rel}: listed but missing")
+        continue
+    mode, _, value = digest.partition("=")
+    with open(path, "rb") as handle:
+        actual = base64.urlsafe_b64encode(hashlib.new(mode, handle.read()).digest()).rstrip(b"=").decode()
+    if actual != value:
+        problems.append(f"{rel}: differs from its RECORD hash")
+out["record_problems"] = problems
+import memkernel
+out["memkernel_file"] = memkernel.__file__
+print(json.dumps(out))
+"""
+
+
+def _inside(path: str | Path, root: str | Path) -> bool:
+    real, base = os.path.realpath(path), os.path.realpath(root)
+    return real == base or real.startswith(base + os.sep)
+
+
+def check_runtime_pin(arm: Arm, runtime: Runtime) -> None:
+    """Refuse a paid run unless ``arm``'s named runtime is exactly what its pin says (memkernel-0-20 plan §1).
+
+    The runtime's venv is the folder above its interpreter's ``bin``: the interpreter, run with ``-I``, must report
+    that folder as ``sys.prefix`` (a venv's interpreter can resolve to the base Python, so its resolved path proves
+    nothing), and the memkernel distribution it imports must be installed inside it, at the pinned version, with every
+    file its ``RECORD`` lists intact. The hashed requirements files it was installed from are kept beside the venv
+    (``PIN_REQUIREMENTS_DIR``). Every hook script matches its pinned hash, and the hooks folder has no ``../../src``,
+    which the hook scripts would put first on ``sys.path``."""
+    pin = arm.pin
+    if pin is None:
+        raise SystemExit(f"{arm.name}: an arm on a named runtime needs a pin")
+    problems: list[str] = []
+    hooks_dir = runtime.hooks_dir
+    if (hooks_dir / ".." / ".." / "src").exists():
+        problems.append(f"{hooks_dir}/../../src exists: the hook scripts would load memkernel from it")
+    wired = {HOOK_SCRIPTS[event] for event in arm.hooks}
+    if missing := sorted(wired - set(pin["hooks"]["files"])):
+        problems.append(f"hook scripts without a pinned hash: {', '.join(missing)}")
+    for script, digest in sorted(pin["hooks"]["files"].items()):
+        path = hooks_dir / script
+        if not path.is_file() or sha256_bytes(path.read_bytes()) != digest:
+            problems.append(f"{path} is missing or differs from its pinned sha256")
+    venv = Path(runtime.python).parent.parent
+    for name, digest in sorted(pin["requirements"].items()):
+        kept = venv.parent / PIN_REQUIREMENTS_DIR / name
+        if not kept.is_file() or sha256_bytes(kept.read_bytes()) != digest:
+            problems.append(f"{kept} is missing or differs from its pinned sha256")
+    env = {key: os.environ[key] for key in ENV_PASSTHROUGH if key in os.environ and key != "ANTHROPIC_API_KEY"}
+    try:
+        completed = subprocess.run(
+            [runtime.python, "-I", "-c", RUNTIME_PROBE_CODE],
+            cwd=hooks_dir if hooks_dir.is_dir() else None,
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=120,
+            check=False,
+        )
+        report: dict[str, Any] = json.loads(completed.stdout.strip().splitlines()[-1])
+    except (OSError, subprocess.TimeoutExpired, IndexError, json.JSONDecodeError) as exc:
+        raise SystemExit(f"{arm.name}: {runtime.python} could not report its memkernel ({exc})") from exc
+    if not _inside(report["prefix"], venv) or not _inside(venv, report["prefix"]):
+        problems.append(f"sys.prefix is {report['prefix']}, not the runtime's venv {venv}")
+    if "error" in report:
+        problems.append(report["error"])
+    else:
+        if report["version"] != pin["version"]:
+            problems.append(f"memkernel {report['version']} is installed, the arm is pinned to {pin['version']}")
+        if not _inside(report["location"], venv):
+            problems.append(f"the memkernel distribution is at {report['location']}, outside the venv {venv}")
+        problems.extend(report["record_problems"])
+        if not _inside(report["memkernel_file"], report["location"]):
+            problems.append(f"a hook would import memkernel from {report['memkernel_file']}, not the distribution")
+    if problems:
+        raise SystemExit(f"{arm.name}: the runtime {runtime.name!r} does not match its pin: {'; '.join(problems)}")
+
+
 AGENT_USER, GRADER_USER = "agent", "grader"  # the image's unprivileged users (calibration/Dockerfile)
 
 
@@ -1202,7 +1430,15 @@ def refuse_misplaced_arms(phase: str, tasks: list[Task], arms: list[Arm]) -> Non
             )
 
 
-def run(cfg: RunConfig, task_ids: list[str], arm_names: list[str], runs: int, observe: Any = None) -> Path:
+def run(
+    cfg: RunConfig,
+    task_ids: list[str],
+    arm_names: list[str],
+    runs: int,
+    observe: Any = None,
+    *,
+    arms_dir: Path = ARMS_DIR,
+) -> Path:
     """Run every chain of ``task_ids`` × ``arm_names`` × ``runs`` and write the receipts under the run root.
 
     The CLI refuses a calibration or measured phase without ``--shared-cache``; callers outside the CLI must pass
@@ -1210,6 +1446,9 @@ def run(cfg: RunConfig, task_ids: list[str], arm_names: list[str], runs: int, ob
 
     A calibration or measured run starts only in the isolated image, and runs exactly :func:`agent_command` for the
     image's agent user and group: all three checks pass before anything is created or spent.
+
+    ``arms_dir`` is for the test suite only (memkernel-0-20 P1): no CLI command sets it. A test-only arm never runs in
+    a calibration or measured run, and a production arm loaded through it still gets every pin check.
     """
     if cfg.agent_uid is not None and os.geteuid() not in (0, cfg.agent_uid):
         raise SystemExit("--agent-uid needs the harness to run as root: it hands each session to that user and back")
@@ -1219,8 +1458,12 @@ def run(cfg: RunConfig, task_ids: list[str], arm_names: list[str], runs: int, ob
     if out.exists() and any(out.iterdir()):
         raise SystemExit(f"run directory is not empty: {out}")
     tasks = [load_task(cfg.tasks_root / task_id) for task_id in task_ids]
-    arms = [load_arm(name) for name in arm_names]
+    arms = [load_arm(name, arms_dir) for name in arm_names]
     refuse_misplaced_arms(cfg.phase, tasks, arms)
+    for arm in arms:
+        if arm.test_only and cfg.phase in (CALIBRATION_PHASE, MEASURED_PHASE):
+            raise SystemExit(f"{arm.name} is a test-only arm; it never runs in a {cfg.phase} run")
+        _runtime(arm, cfg)  # a missing runtime is refused before anything is created
     if cfg.phase in (CALIBRATION_PHASE, MEASURED_PHASE):  # every check before anything is created or spent
         require_isolated_image(cfg)
         require_agent_command(cfg, f"a {cfg.phase} run")  # the session runs as the user the isolation check tested
@@ -1233,6 +1476,14 @@ def run(cfg: RunConfig, task_ids: list[str], arm_names: list[str], runs: int, ob
                 check_library_pin(arm, cfg.memkernel_python)
             else:
                 check_cli_pin(arm)
+            runtime = _runtime(arm, cfg)
+            if runtime is not None:
+                check_runtime_pin(arm, runtime)
+    # memkernel-0-20 US1: an arm the receipt schema does not list could run but never write a valid receipt. Refuse it
+    # before anything is created; US2 removes this guard for each arm schema 4 lists.
+    listed = set(load_schema()["properties"]["arm"]["enum"])
+    if unlisted := [arm.name for arm in arms if arm.name not in listed]:
+        raise SystemExit(f"{', '.join(unlisted)}: not in the receipt schema, so no receipt of it could be written")
     out.mkdir(parents=True, exist_ok=True)
     if cfg.agent_uid is not None:  # the agent may pass through to its session, never list the run (chain names)
         os.chmod(out, 0o711)
@@ -1940,7 +2191,7 @@ def check_lines(summary: dict[str, Any]) -> list[str]:
 # ── CLI ───────────────────────────────────────────────────────
 
 
-def main(argv: list[str]) -> int:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("demo")
@@ -1963,7 +2214,7 @@ def main(argv: list[str]) -> int:
     p_run.add_argument("--tasks-root", type=Path, default=SUITE_DIR / "tasks")
     p_run.add_argument("--oracles-root", type=Path, default=SUITE_DIR / "oracles")
     p_run.add_argument("--task", action="append", required=True)
-    p_run.add_argument("--arm", action="append", choices=ARM_NAMES, required=True)
+    p_run.add_argument("--arm", action="append", choices=ARM_NAMES + RUNTIME_ARM_NAMES, required=True)
     p_run.add_argument("--runs", type=int, default=1)
     p_run.add_argument("--run-root", type=Path, required=True)
     p_run.add_argument("--run-id", required=True)
@@ -1982,6 +2233,33 @@ def main(argv: list[str]) -> int:
     p_run.add_argument("--hooks-dir", type=Path, default=REPO_ROOT / "templates" / "hooks")
     p_run.add_argument("--ledger-script", type=Path, default=SUITE_DIR / "hook_ledger.py")
     p_run.add_argument("--ops-script", type=Path, default=SUITE_DIR / "memkernel_ops.py")
+    p_run.add_argument(
+        "--runtime",
+        action="append",
+        default=[],
+        metavar="NAME=PYTHON,HOOKS_DIR",
+        help="a named memkernel runtime for the arms that run on it (memkernel-0-20 FR-002); its pin is checked",
+    )
+    return parser
+
+
+def _parse_runtimes(values: list[str]) -> dict[str, Runtime]:
+    runtimes: dict[str, Runtime] = {}
+    for value in values:
+        name, _, rest = value.partition("=")
+        python, _, hooks = rest.partition(",")
+        if not name or not python or not hooks or "," in hooks:
+            raise SystemExit(f"--runtime {value!r}: expected NAME=PYTHON,HOOKS_DIR")
+        if name == CURRENT_RUNTIME or name in runtimes:
+            raise SystemExit(
+                f"--runtime {name}: {CURRENT_RUNTIME!r} is the run's own memkernel, and a name is given once"
+            )
+        runtimes[name] = Runtime(name=name, python=python, hooks_dir=Path(hooks))
+    return runtimes
+
+
+def main(argv: list[str]) -> int:
+    parser = build_parser()
     args = parser.parse_args(argv)
     if args.command == "demo":
         return demo()
@@ -2041,6 +2319,7 @@ def main(argv: list[str]) -> int:
         ops_script=args.ops_script,
         agent_uid=args.agent_uid,
         agent_gid=args.agent_gid,
+        runtimes=_parse_runtimes(args.runtime),
     )
     print(run(cfg, args.task, args.arm, args.runs))
     return 0

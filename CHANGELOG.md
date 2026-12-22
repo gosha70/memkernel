@@ -27,6 +27,16 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **The lifecycle suite runs an arm on its own pinned memkernel runtime** (#170, US1;
+  specs/memkernel-0-20-context-rescue-evidence). `runner.py run --runtime NAME=PYTHON,HOOKS_DIR` names a runtime; an
+  arm on it runs its MCP server as `python -I -m memkernel.mcp.server` and its hooks with the same interpreter in
+  isolated mode. Before a calibration or measured run, the runner checks the arm's pin: the venv's `sys.prefix`, the
+  memkernel distribution's version, location and every `RECORD` hash, the kept requirements files, the hook scripts'
+  hashes, and that the hooks would load the installed memkernel. An arm's `env` may set only `MEMKERNEL_RECALL_LOG`
+  and `MEMKERNEL_CAPTURE`. `SessionEnd` can be wired. New: the `memkernel_05` arm (0.5.0rc1 at `641a508`, installed
+  from committed, hashed requirements and a CPU torch file by `install_runtime_mk05.sh`), a test-only stand-in for
+  `memkernel_fixed` that no command or paid phase accepts, and a CI job that smoke-tests the exact 0.5 runtime. No
+  existing arm, receipt or report changes.
 - **The Harness² experience library: lessons** (#171; specs/memkernel-0-19-experience-library, schema in
   `docs/schemas/lesson-v1.md`). A new memory type, `lesson`, records a harness edit that was proposed, tested and
   accepted, rejected or deferred. Its content is the proposed edit, and its fields are one `lesson` object:
