@@ -1,0 +1,58 @@
+{
+  "task_id": "lc-rot-dilution-fixture",
+  "kind": "lifecycle",
+  "group": "lc-rot-dilution",
+  "rot": {
+    "effect": "attention dilution",
+    "change": "0.7 hooks: decisions first by importance at session start",
+    "mechanism": "0.5's fixed query ranks the many notes above the deciding decision"
+  },
+  "sessions": [
+    {
+      "steps": [
+        {
+          "stage": "evaluation",
+          "prompt": "Which port does the service listen on? [answer]"
+        }
+      ]
+    }
+  ],
+  "seed": {
+    "records": [
+      {
+        "key": "decision",
+        "type": "decision",
+        "importance": 0.9,
+        "content": "The service listens on port 8443."
+      },
+      {
+        "key": "note0",
+        "type": "fact",
+        "importance": 0.5,
+        "content": "Decisions and conventions note 0: active work on module 0."
+      },
+      {
+        "key": "note1",
+        "type": "fact",
+        "importance": 0.5,
+        "content": "Decisions and conventions note 1: active work on module 1."
+      },
+      {
+        "key": "note2",
+        "type": "fact",
+        "importance": 0.5,
+        "content": "Decisions and conventions note 2: active work on module 2."
+      }
+    ]
+  },
+  "variants": {
+    "effect_removed": {
+      "delete_seeded": [
+        "note0",
+        "note1",
+        "note2"
+      ]
+    }
+  },
+  "reference": "The service listens on port 8443."
+}

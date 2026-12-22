@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from tests.unit import _blinding as blinding
 from tests.unit._lifecycle_suite import REPO_ROOT, SUITE_DIR, load
 
 if TYPE_CHECKING:
@@ -348,14 +349,7 @@ def test_count_tokens_needs_the_api_key_and_a_run_with_blocks(tmp_path: Path, mo
 def test_the_run_id_is_opaque_its_mapping_is_the_chains_and_nothing_the_agent_reads_names_the_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    seen: list[tuple[list[str], dict[str, str]]] = []
-    real_step = runner._run_step
-
-    def spy(cmd: list[str], cwd: Path, env: dict[str, str], timeout_s: float, raw: Path) -> Any:
-        seen.append((list(cmd), dict(env)))
-        return real_step(cmd, cwd, env, timeout_s, raw)
-
-    monkeypatch.setattr(runner, "_run_step", spy)
+    seen = blinding.spy_on_steps(runner, monkeypatch)
     monkeypatch.setattr(runner, "_inside_checkout", lambda path: False)
     standin = runner.Runtime("standin", sys.executable, REPO_ROOT / "templates" / "hooks")
     cfg = _cfg(tmp_path, runtimes={"standin": standin})
@@ -367,19 +361,10 @@ def test_the_run_id_is_opaque_its_mapping_is_the_chains_and_nothing_the_agent_re
     chain = receipts_path.parent / f"demo-retain.{STANDIN}.r0"
     mapping = [json.loads(line) for line in (chain / runner.RUN_IDS_FILE).read_text().splitlines()]
     assert [m["position"] for m in mapping] == [0, 1]
-    forbidden = ["demo-retain", STANDIN, "standin", "with_effect", "effect_removed", "0.5.0rc1", "0.10.0", "641a508"]
     for position, entry in enumerate(mapping):
         session = chain / f"s{position}"
         server = json.loads((session / "mcp.json").read_text())["mcpServers"]["memkernel"]
         assert re.fullmatch(r"[0-9a-f]{32}", server["env"]["MEMKERNEL_RUN_ID"])
         assert server["env"]["MEMKERNEL_RUN_ID"] == entry["run_id"]
-        readable = [(session / "mcp.json").read_text(), (session / "settings.json").read_text()]
-        readable += [p.read_text(errors="replace") for p in session.rglob("*") if p.is_file()
-                     and p.name not in (runner.STREAM_FILE, runner.LEDGER_FILE, runner.RECALL_LOG_COPY)]  # fmt: skip
-        readable += [str(p.relative_to(session)) for p in session.rglob("*")]  # the agent saw them staged
-        for text in readable:
-            for word in forbidden:
-                assert word not in text, (word, text[:200])
-    for cmd, env in seen:
-        for word in forbidden:
-            assert word not in " ".join(cmd) and word not in json.dumps(env), word
+        assert (session / runner.STREAM_FILE).is_file() and (session / runner.LEDGER_FILE).is_file()
+        blinding.assert_blind(session, blinding.forbidden("demo-retain", STANDIN), seen)

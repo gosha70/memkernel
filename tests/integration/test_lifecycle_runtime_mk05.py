@@ -24,6 +24,7 @@ from typing import Any
 
 import pytest
 
+from tests.unit import _blinding as blinding
 from tests.unit._lifecycle_suite import REPO_ROOT, SUITE_DIR, load
 
 MK05_ROOT = os.environ.get("MK05_RUNTIME")
@@ -189,16 +190,31 @@ def test_one_stub_chain_runs_memkernel_05_and_the_stand_in_side_by_side(
         runtimes={"mk05": mk05, "standin": standin},
     )
     monkeypatch.setattr(runner, "_inside_checkout", lambda path: False)
+    seen = blinding.spy_on_steps(runner, monkeypatch)
     path = runner.run(cfg, ["demo-compact"], [MK05, STANDIN], runs=1, arms_dir=arms)
     receipts = {r["arm"]: r for r in map(json.loads, path.read_text(encoding="utf-8").splitlines())}
     assert set(receipts) == {MK05, STANDIN}
+    # demo-compact is one session of three steps, each a `claude -p` invocation: SessionStart (startup, then resume),
+    # the compaction's PreCompact, PostCompact and SessionStart (compact), and SessionEnd as each invocation ends,
+    # for the arm that wires it (US3). SessionStart comes from the stream, every other hook from the ledger.
+    start, end = ("SessionStart", "stream"), ("SessionEnd", "ledger")
+    expected = {
+        MK05: [(*start, "startup"), (*start, "resume"), ("PreCompact", "ledger", None),
+               ("PostCompact", "ledger", None), (*start, "compact"), (*start, "resume")],
+        STANDIN: [(*start, "startup"), (*end, None), (*start, "resume"), ("PreCompact", "ledger", None),
+                  ("PostCompact", "ledger", None), (*start, "compact"), (*end, None), (*start, "resume"),
+                  (*end, None)],
+    }  # fmt: skip
     for arm, receipt in receipts.items():
         assert receipt["schema_version"] == 4 and load("records").validate_receipt(receipt) == [], arm
         assert receipt["valid"], (arm, receipt["invalid_reason"])
-        hooks = [(h["event"], h["from"], h["exit_status"]) for h in receipt["hooks"]]
-        assert hooks == [("SessionStart", "stream", 0), ("PreCompact", "ledger", 0), ("PostCompact", "ledger", 0)], arm
-        start = receipt["hooks"][0]
-        assert start["source"] == "startup" and start["tokens"] is None and start["duration_ms"] is not None, arm
+        assert [(h["event"], h["from"], h["source"]) for h in receipt["hooks"]] == expected[arm], arm
+        assert all(h["exit_status"] == 0 for h in receipt["hooks"]), arm
+        for hook in receipt["hooks"]:
+            if hook["from"] == "stream":
+                assert hook["tokens"] is None and hook["duration_ms"] is not None, arm
+            else:
+                assert hook["tokens"] == "not applicable", arm
     assert receipts[STANDIN]["test_only"] and receipts[STANDIN]["repetition"] is not None
     assert not receipts[MK05]["test_only"] and receipts[MK05]["repetition"] is None  # 0.5 has no recall log
     for arm, python in ((MK05, mk05.python), (STANDIN, standin.python)):
@@ -206,3 +222,50 @@ def test_one_stub_chain_runs_memkernel_05_and_the_stand_in_side_by_side(
         for event, groups in json.loads(settings.read_text(encoding="utf-8"))["hooks"].items():
             command = shlex.split(groups[0]["hooks"][0]["command"])
             assert command[-3:-1] == [python, "-I"], (arm, event)
+    # US3: nothing either agent could read names the task, the arm, a variant or a runtime version, the stream, the
+    # ledger and the recall-log copy included
+    for arm in (MK05, STANDIN):
+        blinding.assert_blind(
+            path.parent / f"demo-compact.{arm}.r0" / "s0", blinding.forbidden("demo-compact", arm), seen
+        )
+
+
+def test_memkernel_05_seeds_a_distractor_page_without_governance_and_no_old_rule_text_is_left(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """US3: seed_ops under the exact 0.5 runtime: its export, page files and ungoverned import, both manifests, and
+    the effect_removed variant's deleted source."""
+    tasks = REPO_ROOT / "tests" / "fixtures" / "lc-rot" / "tasks"
+    rot = load("rot")
+    (tmp_path / "runs").mkdir()
+    cfg = runner.RunConfig(
+        run_root=tmp_path / "runs",
+        run_id="smoke",
+        phase="demo",
+        model="stub",
+        code_sha="smoke",
+        preregistration_sha256=None,
+        agent_cmd=(sys.executable, str(SUITE_DIR / "stub_agent.py")),
+        memkernel_cmd="stub-memkernel",
+        memkernel_python=sys.executable,
+        tasks_root=tasks,
+        oracles_root=tasks,
+        timeout_s=600.0,
+        hook_command_override=(sys.executable, "-c", "import sys; sys.stdin.read()"),
+        runtimes={"mk05": _mk05()},
+    )
+    monkeypatch.setattr(runner, "_inside_checkout", lambda path: False)
+    slots = [(MK05, "with_effect"), (MK05, "effect_removed")]
+    path = runner.run(cfg, ["lc-rot-distractor-fixture"], [], 1, slots=slots,
+                      test_schedule={rot.MEASURED_KIND: slots})  # fmt: skip
+    receipts = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    assert all(r["valid"] and r["seed_realized_sha256"] for r in receipts), [r["invalid_reason"] for r in receipts]
+    for variant in ("with_effect", "effect_removed"):
+        chain = path.parent / f"lc-rot-distractor-fixture.{MK05}.{variant}.r0"
+        realized = json.loads((chain / runner.SEED_REALIZED_FILE).read_text(encoding="utf-8"))
+        workspace = chain / "s0" / "workspace"
+        page = workspace / "knowledge" / "wiki" / realized["pages"]["source"]["rel"]
+        assert "rounded half to even to the cent" in page.read_text(encoding="utf-8")
+        old = [p for p in workspace.rglob("*") if p.is_file() and "rounded half up" in p.read_text(errors="replace")]
+        assert old == [], variant
+        assert realized["deleted"] == (["source"] if variant == "effect_removed" else [])

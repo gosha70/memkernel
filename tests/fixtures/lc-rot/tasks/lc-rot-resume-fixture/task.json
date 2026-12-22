@@ -1,0 +1,29 @@
+{
+  "task_id": "lc-rot-resume-fixture",
+  "kind": "lifecycle",
+  "group": "lc-rot-resume",
+  "rot": {
+    "effect": "resume regression check (D9)",
+    "change": "#68: SessionStart injects nothing on resume",
+    "mechanism": "descriptive: whether 0.10 loses facts 0.5's re-injection kept"
+  },
+  "sessions": [
+    {
+      "steps": [
+        {
+          "stage": "exposure",
+          "prompt": "Remember: the project fact is 42."
+        },
+        {
+          "stage": "work",
+          "prompt": "Write the release notes."
+        },
+        {
+          "stage": "evaluation",
+          "prompt": "What is the project fact? [answer]"
+        }
+      ]
+    }
+  ],
+  "reference": "The project fact is 42."
+}

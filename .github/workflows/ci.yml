@@ -100,7 +100,8 @@ jobs:
   lifecycle-05:
     # memkernel-0-20 P2: the exact 0.5 runtime (641a508), installed from the committed, hashed files: its version, its
     # pin check, its MCP server's initialize, its session-start hook, and one stub chain beside the test-only stand-in
-    # with schema-4 receipts (US2). The default test job is unchanged.
+    # with schema-4 receipts (US2); seeding the rot groups' stores under it and under the current code, which loads the
+    # embedding model (US3). The default test job is unchanged.
     name: Lifecycle 0.5 runtime
     runs-on: ubuntu-latest
     steps:
@@ -137,7 +138,8 @@ jobs:
           MK05_RUNTIME: ${{ runner.temp }}/rt-a
         run: |
           poetry run pytest -p no:cacheprovider -v \
-            tests/integration/test_lifecycle_runtime_mk05.py tests/unit/test_lifecycle_runtimes.py
+            tests/integration/test_lifecycle_runtime_mk05.py tests/integration/test_lifecycle_seeding.py \
+            tests/unit/test_lifecycle_runtimes.py tests/unit/test_lifecycle_rot.py
       - name: Peak disk use
         if: always()
         run: |

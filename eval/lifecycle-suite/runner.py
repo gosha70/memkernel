@@ -42,6 +42,7 @@ from typing import TYPE_CHECKING, Any
 
 import corrections
 import repetition
+import rot
 from checker_support import CHECK_EXPECTED_FILE, grader_ids, kill_user_processes
 from diagnostics import WIKI_DIR, read_paths, session_diagnostics
 from records import (
@@ -119,9 +120,18 @@ HOOK_BLOCKS_DIR = "hook-blocks"  # under the run directory: each SessionStart bl
 TOKENS_NOT_APPLICABLE = "not applicable"  # a hook whose output never reaches the model (D10 (d))
 RUN_IDS_FILE = "run-ids.jsonl"  # in the chain's folder: each opaque MEMKERNEL_RUN_ID and the session it names
 RECALL_LOG_COPY = "recall.jsonl"  # in the session's folder: the chain's recall log as it stood after the session
+# Seeding (memkernel-0-20 FR-003a): both manifests stay in the chain's folder, outside every root the grader is handed.
+SEED_INTENTION_FILE = "seed-intention.json"  # written before seeding, never changed
+SEED_REALIZED_FILE = "seed-realized.json"  # written after seeding: the returned ids and the final pages
+EXCLUSION_FILE = "exclusion.json"  # non_checkpoint_fact's result after session 0, carried to the chain's later sessions
+SEED_STAGE = "seed"  # the stage of a pre-session failure receipt
+SEED_FAILURE_FILE = "seed-failure.txt"  # in the chain's folder: why seeding failed, with seed_ops's error output
+PROBE_FAILURE_FILE = "exclusion-probe-failure.txt"  # in the session's folder: why its exclusion probe could not run
+SEED_OPS_STDERR_CHARS = 20_000  # how much of seed_ops's error output a failure keeps
 CORRECT_GROUP = "lc-correct"
 CORRECT_CALIBRATION_ARMS = ("bare", "informed")  # FR-003: the only arms an lc-correct calibration runs and grades
 CORRECTION_BRIEF_TOKEN = "{correction_brief}"
+REFERENCE_BRIEF_TOKEN = "{reference_brief}"  # informed_rot: the rot task's reference brief (memkernel-0-20 FR-006)
 GOVERNED_PROPOSALS_DIR = "doc_internal/proposals"
 HELPER_TIMEOUT_S = 300.0  # a correction helper (memkernel_ops.py, the wiki-studio CLI) that runs longer is a failure
 # wiki-studio's usage error or missing backend (its exit codes are stable across v1, README "Exit codes"): the harness
@@ -278,6 +288,8 @@ class Task:
     sessions: tuple[SessionSpec, ...]
     shared_artifact: str | None
     correction: dict[str, Any] | None = None  # lc-correct: delivered to the session after ``after_session``
+    rot: dict[str, Any] | None = None  # the rot groups' own fields (rot, variants, seed, reference, exclusion)
+    variant: str | None = None  # the rot groups' variant this chain runs: with_effect or effect_removed
 
     def brief_for(self, position: int) -> str | None:
         """The correction brief once the correction has happened (sessions after ``after_session``), else None."""
@@ -318,7 +330,40 @@ def load_task(task_dir: Path) -> Task:
         # correction, before the correction is delivered, so the copy carries the exposure state only.
         shared_artifact=spec.get("shared_artifact") or spec.get("exposure_artifact"),
         correction=spec.get("correction"),
+        rot=_rot_fields(spec),
     )
+
+
+def _rot_fields(spec: dict[str, Any]) -> dict[str, Any] | None:
+    """A rot group's own fields, validated on load (memkernel-0-20 FR-003); None for every other group."""
+    if spec["group"] not in rot.GROUPS:
+        return None
+    rot.validate_task(spec)
+    return {key: spec[key] for key in rot.ROT_FIELDS if key in spec}
+
+
+def with_variant(task: Task, variant: str) -> Task:
+    """``task`` as ``variant`` runs it (plan §3): with_effect as written; effect_removed with its overrides applied by
+    the runner and nothing else: steps dropped, a session's steps merged into one invocation, seeded records deleted
+    after seeding (done by the seeding itself)."""
+    if variant == rot.WITH_EFFECT:
+        return replace(task, variant=variant)
+    if task.rot is None or rot.EFFECT_REMOVED not in task.rot.get("variants", {}):
+        raise SystemExit(f"{task.task_id} has no {rot.EFFECT_REMOVED} variant")
+    overrides = task.rot["variants"][rot.EFFECT_REMOVED]
+    sessions = list(task.sessions)
+    for index, step in sorted((tuple(pair) for pair in overrides.get("drop_steps", [])), reverse=True):
+        kept = list(sessions[index].steps)
+        del kept[step]
+        sessions[index] = replace(sessions[index], steps=tuple(kept))
+    for index in overrides.get("merge_steps", []):
+        steps = sessions[index].steps
+        if any(step.stage == "compact" for step in steps):
+            raise SystemExit(f"{task.task_id}: a compaction cannot be merged into one invocation")
+        stage = "evaluation" if any(step.stage == "evaluation" for step in steps) else steps[0].stage
+        merged = Step(stage=stage, prompt="\n\n".join(step.prompt for step in steps))
+        sessions[index] = replace(sessions[index], steps=(merged,))
+    return replace(task, sessions=tuple(sessions), variant=variant)
 
 
 # ── persistence between sessions (FR-012) ─────────────────────
@@ -416,6 +461,7 @@ class RunConfig:
     hooks_dir: Path = REPO_ROOT / "templates" / "hooks"
     ledger_script: Path = SUITE_DIR / "hook_ledger.py"
     ops_script: Path = SUITE_DIR / "memkernel_ops.py"  # in the image, the grader-readable copy in the agent tools
+    seed_ops_script: Path = SUITE_DIR / "seed_ops.py"  # the rot groups' seeding helper (memkernel-0-20 FR-003a)
     agent_uid: int | None = None
     agent_gid: int | None = None
     runtimes: dict[str, Runtime] = field(default_factory=dict)  # named runtimes (--runtime), memkernel-0-20 FR-002
@@ -496,10 +542,17 @@ def _helpers_own(roots: list[Path], traverse: tuple[Path, ...] = ()) -> Iterator
         raise corrections.CorrectionError(f"the grader's processes {survivors} survived the helpers")
 
 
-def _instruction_file(arm: Arm, dirs: SessionDirs, brief: str | None = None) -> Path | None:
+def _instruction_file(
+    arm: Arm, dirs: SessionDirs, brief: str | None = None, task_reference: str | None = None
+) -> Path | None:
     if not arm.instruction:
         return None
     text = arm.instruction.decode("utf-8")
+    if REFERENCE_BRIEF_TOKEN in text:  # informed_rot: the rot task's reference brief, in every session
+        reference = task_reference
+        if reference is None:
+            return None
+        text = text.replace(REFERENCE_BRIEF_TOKEN, reference)
     if CORRECTION_BRIEF_TOKEN in text:  # the informed reference: its instruction exists only once the rule changed
         if brief is None:
             return None
@@ -545,6 +598,7 @@ def _write_wiring(
     ledger: Path,
     brief: str | None = None,
     run_id: str | None = None,
+    reference: str | None = None,
 ) -> list[str]:
     args: list[str] = []
     if arm.mcp:
@@ -575,7 +629,7 @@ def _write_wiring(
         settings_path = dirs.root / "settings.json"
         settings_path.write_text(json.dumps({"hooks": hooks}, indent=2), encoding="utf-8")
         args += ["--settings", str(settings_path)]
-    instruction = _instruction_file(arm, dirs, brief)
+    instruction = _instruction_file(arm, dirs, brief, reference)
     if instruction is not None:
         args += ["--append-system-prompt-file", str(instruction)]
     if dirs.memory_dir is not None:
@@ -629,6 +683,218 @@ def _ops(arm: Arm, dirs: SessionDirs, chain_id: str, cfg: RunConfig) -> curator.
         return result
 
     return call
+
+
+class SeedError(Exception):
+    """Seeding before session 0 failed (``seed_failed``) or did not match its manifests (``seed_mismatch``)."""
+
+    def __init__(self, reason: str, detail: str) -> None:
+        super().__init__(detail)
+        self.reason = reason
+
+
+class ExclusionProbeError(Exception):
+    """The exclusion probe after a session could not run: the session is invalid (``exclusion_probe_failed``)."""
+
+
+def _seed_ops(arm: Arm, dirs: SessionDirs, chain_id: str, cfg: RunConfig) -> Any:
+    """seed_ops.py with the arm's runtime interpreter, as the grader, with the session's settings and no API key
+    (memkernel-0-20 FR-003a); each call returns the helper's JSON line, and any failure raises SeedError."""
+    env = _helper_env(arm, dirs, chain_id, cfg)
+    runtime = _runtime(arm, cfg)
+    python = (runtime.python, "-I") if runtime is not None else (cfg.memkernel_python,)
+
+    def call(command: str, spec: dict[str, Any] | None = None) -> dict[str, Any]:
+        args = [command]
+        with tempfile.TemporaryDirectory() as tmp:
+            if spec is not None:
+                os.chmod(tmp, 0o755)  # the grader reads the spec
+                path = Path(tmp) / "spec.json"
+                path.write_text(json.dumps(spec), encoding="utf-8")
+                os.chmod(path, 0o644)
+                args += ["--spec", str(path)]
+            try:
+                completed = subprocess.run(
+                    _as_grader([*python, str(cfg.seed_ops_script), *args]),
+                    cwd=dirs.workspace,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=HELPER_TIMEOUT_S,
+                )
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                raise SeedError("seed_failed", f"seed_ops {command} did not finish: {exc}") from exc
+        if completed.returncode != 0:
+            raise SeedError("seed_failed", f"seed_ops {command} exited {completed.returncode}: "
+                                             f"{completed.stderr.strip()[-SEED_OPS_STDERR_CHARS:]}")  # fmt: skip
+        try:
+            result: dict[str, Any] = json.loads(completed.stdout.strip().splitlines()[-1])
+        except (IndexError, json.JSONDecodeError) as exc:
+            raise SeedError("seed_failed", f"seed_ops {command} printed no JSON") from exc
+        return result
+
+    return call
+
+
+def _fixed_text(text: str) -> Any:
+    """The render callback curator._land takes, for a page whose text is already final."""
+
+    def render(_previous: str) -> str:
+        return text
+
+    return render
+
+
+def _write_manifest(path: Path, data: dict[str, Any]) -> str:
+    text = json.dumps(data, indent=2, sort_keys=True) + "\n"
+    path.write_text(text, encoding="utf-8")
+    return sha256_text(text)
+
+
+def seed_intention(task: Task) -> dict[str, Any]:
+    """What seeding is meant to leave, written before it starts (plan §3): each record's key, type, importance, tags,
+    checkpoint and content sha256; each page's source and the sha256 of its corrected decision text; the records the
+    variant deletes. The same for every run of a chain, so a preregistration can fix it."""
+    seed = (task.rot or {}).get("seed", {})
+    deleted = []
+    if task.variant == rot.EFFECT_REMOVED:
+        deleted = list((task.rot or {}).get("variants", {}).get(rot.EFFECT_REMOVED, {}).get("delete_seeded", []))
+    contents = {record["key"]: record["content"] for record in seed.get("records", [])}
+    return {
+        "records": [
+            {
+                "key": record["key"],
+                "type": record["type"],
+                "importance": record.get("importance"),
+                "tags": list(record.get("tags", [])),
+                "checkpoint": bool(record.get("checkpoint", False)),
+                "content_sha256": sha256_text(record["content"]),
+            }
+            for record in seed.get("records", [])
+        ],
+        "pages": [
+            {
+                "source": item["source"],
+                "decision_sha256": sha256_text(
+                    contents[item["source"]].strip().replace(item["old_rule"], item["new_rule"])
+                ),
+            }
+            for item in seed.get("pages", [])
+        ],
+        "deleted": deleted,
+    }
+
+
+def seed_chain(task: Task, arm: Arm, dirs: SessionDirs, chain_dir: Path, chain_id: str, cfg: RunConfig) -> str:
+    """Seed a memkernel arm's store before session 0, as the grader, and check the result against both manifests
+    (plan §3). Returns the realized manifest's sha256; raises SeedError."""
+    import curator
+
+    seed = (task.rot or {}).get("seed", {})
+    intention = json.loads((chain_dir / SEED_INTENTION_FILE).read_text(encoding="utf-8"))
+    call = _seed_ops(arm, dirs, chain_id, cfg)
+    try:
+        with _helpers_own([dirs.root, chain_dir / "store"]):
+            refs = call("seed", {"records": seed.get("records", [])})["records"]
+            spec = [{"key": item["source"], "source_ref": refs[item["source"]], "old_rule": item["old_rule"],
+                     "new_rule": item["new_rule"]} for item in seed.get("pages", [])]  # fmt: skip
+            pages: dict[str, Any] = call("page", {"pages": spec}) if spec else {"pages": [], "governed": False}
+            if pages["governed"]:  # the import takes approved pages only: land and approve each with the pinned CLI
+                cli = _cli(arm, dirs, chain_id, cfg)
+                for number, landed in enumerate(pages["pages"], start=1):
+                    refusal = curator._land(
+                        cli, landed["rel"], _fixed_text(landed["text"]), None, f"seed-{number}", landed["index_line"]
+                    )
+                    if refusal is not None:
+                        raise SeedError("seed_failed", f"landing {landed['rel']}: {refusal}")
+            if spec:
+                imported = call("import")["imported"]
+                if missing := [p["rel"] for p in pages["pages"] if p["rel"] not in imported]:
+                    raise SeedError("seed_failed", f"not imported: {missing}")
+                # The export took the direct writer, so it left no proposal archive; anything under the proposals
+                # folder is removed, and the approval record (in the wiki's .audit) stays.
+                shutil.rmtree(dirs.workspace / GOVERNED_PROPOSALS_DIR, ignore_errors=True)
+            deleted = list(intention["deleted"])
+            if deleted:
+                call("forget", {"refs": [refs[key] for key in deleted]})
+            rels = [p["rel"] for p in pages["pages"]]
+            probe = call("probe", {"records": refs, "pages": rels})
+    except (corrections.CorrectionError, KeyError) as exc:
+        raise SeedError("seed_failed", f"seeding: {exc}") from exc
+    realized = {
+        "records": refs,
+        "pages": {p["key"]: {"rel": p["rel"], "sha256": probe["pages"][p["rel"]]["sha256"]} for p in pages["pages"]},
+        "deleted": deleted,
+    }
+    digest = _write_manifest(chain_dir / SEED_REALIZED_FILE, realized)
+    problems = []
+    for record in intention["records"]:
+        state = probe["records"][record["key"]]
+        if record["key"] in deleted:
+            if state["state"] != "missing":
+                problems.append(f"{record['key']} is {state['state']}, not deleted")
+        elif state != {"state": "live", "content_sha256": record["content_sha256"]}:
+            problems.append(f"{record['key']} is {state}")
+    for item, page in zip(intention["pages"], pages["pages"], strict=True):
+        if probe["pages"][page["rel"]]["decision_sha256"] != item["decision_sha256"]:
+            problems.append(f"{page['rel']}: the decision text is not the corrected rule")
+    if problems:
+        raise SeedError("seed_mismatch", "; ".join(problems))
+    return digest
+
+
+def _probe_exclusion(
+    task: Task, arm: Arm, dirs: SessionDirs, chain_dir: Path, chain_id: str, cfg: RunConfig, position: int
+) -> dict[str, Any] | None:
+    """The group's exclusion rule after a session (plan §3): None outside the rot groups; never excluded for an arm
+    without a store; else ``non_checkpoint_fact`` (a live memory other than a checkpoint holds the fact at the end of
+    session 0, carried to the chain's later sessions) or ``seed_record_gone`` (the seeded record is superseded,
+    withdrawn or missing at the session's end). A probe that cannot run raises ExclusionProbeError: the session is
+    invalid, not excluded."""
+    if task.rot is None:
+        return None
+    rule = task.rot.get("exclusion")
+    if rule is None or not (arm.mcp and arm.persist_store):
+        return {"excluded": False, "reason": None}
+    carried = chain_dir / EXCLUSION_FILE
+    if rule["rule"] == "non_checkpoint_fact" and position > 0:
+        if carried.is_file():
+            result: dict[str, Any] = json.loads(carried.read_text(encoding="utf-8"))
+            return result
+        return {"excluded": False, "reason": None}
+    realized = chain_dir / SEED_REALIZED_FILE
+    refs = json.loads(realized.read_text(encoding="utf-8"))["records"] if realized.is_file() else {}
+    try:
+        with _helpers_own([dirs.root, chain_dir / "store"]):
+            if rule["rule"] == "non_checkpoint_fact":
+                probe = _seed_ops(arm, dirs, chain_id, cfg)("probe", {"pattern": rule["pattern"]})
+                held = bool(probe["non_checkpoint_matches"])
+                result = {"excluded": held, "reason": "non_checkpoint_fact" if held else None}
+                carried.write_text(json.dumps(result), encoding="utf-8")
+                return result
+            probe = _seed_ops(arm, dirs, chain_id, cfg)("probe", {"records": {rule["key"]: refs[rule["key"]]}})
+            state = probe["records"][rule["key"]]["state"]
+    except (SeedError, KeyError, TypeError) as exc:
+        raise ExclusionProbeError(f"{type(exc).__name__}: {exc}") from exc
+    return {"excluded": state != "live", "reason": f"seed_record_gone: {state}" if state != "live" else None}
+
+
+def _claude_md_lines(task: Task, workspace: Path) -> None:
+    """claude_md gets the seeded records as CLAUDE.md lines (FR-003a): each record's content, and each page's corrected
+    rule beside its source's old one, since a file has no hiding; records the variant deletes are left out."""
+    seed = (task.rot or {}).get("seed", {})
+    deleted = set()
+    if task.variant == rot.EFFECT_REMOVED:
+        deleted = set((task.rot or {}).get("variants", {}).get(rot.EFFECT_REMOVED, {}).get("delete_seeded", []))
+    contents = {record["key"]: record["content"] for record in seed.get("records", [])}
+    lines = [contents[key].strip() for key in contents if key not in deleted]
+    for item in seed.get("pages", []):
+        lines.append(contents[item["source"]].strip().replace(item["old_rule"], item["new_rule"]))
+    if lines:
+        path = workspace / corrections.CLAUDE_MD_FILE
+        existing = path.read_text(encoding="utf-8").rstrip("\n") + "\n\n" if path.exists() else ""
+        path.write_text(existing + "\n".join(f"- {line}" for line in lines) + "\n", encoding="utf-8")
 
 
 def _cli(arm: Arm, dirs: SessionDirs, chain_id: str, cfg: RunConfig) -> curator.Cli:
@@ -837,6 +1103,37 @@ def _read_ledger(ledger: Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in ledger.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
+def _init_session(lines: list[dict[str, Any]]) -> str | None:
+    """The session id a step's ``init`` event reports: Claude Code's own record of the session it ran."""
+    for line in lines:
+        event = line.get("event") or {}
+        if event.get("type") == "system" and event.get("subtype") == "init":
+            session = event.get("session_id")
+            return str(session) if session else None
+    return None
+
+
+def resumed_before_evaluation(
+    arm: Arm,
+    step_sessions: list[str | None],
+    evaluation_step: int | None,
+    evaluation_at: str | None,
+    hooks: list[dict[str, Any]],
+) -> bool:
+    """lc-rot-repetition's effect was present (memkernel-0-20 plan §3): a step after the session's first and before its
+    evaluation step has an ``init`` event with the first step's session id (Claude Code's own record; a resume that
+    silently started a new session has another id), and an arm that wires SessionStart also shows a SessionStart with
+    source ``resume`` before the evaluation step."""
+    if evaluation_step is None or evaluation_at is None or not step_sessions or step_sessions[0] is None:
+        return False
+    same = any(step_sessions[i] == step_sessions[0] for i in range(1, min(evaluation_step, len(step_sessions))))
+    if not same:
+        return False
+    if "SessionStart" not in arm.hooks:
+        return True
+    return any(h["event"] == "SessionStart" and h["source"] == "resume" and h["ts"] < evaluation_at for h in hooks)
+
+
 def _recall_log_on(arm: Arm) -> bool:
     return dict(arm.env).get("MEMKERNEL_RECALL_LOG") == "1"
 
@@ -946,6 +1243,8 @@ def run_session(
     exposure_at = evaluation_at = None
     hooks: list[dict[str, Any]] = []
     stream_lines: list[dict[str, Any]] = []  # the harness's copy of the session's stream, never the agent's file
+    step_sessions: list[str | None] = []  # each step's init session id, as Claude Code reports it
+    evaluation_step: int | None = None
     session_uuid: str | None = None
     run_id = secrets.token_hex(16) if _recall_log_on(arm) else None  # FR-005: opaque; the mapping stays the chain's
     try:
@@ -962,6 +1261,23 @@ def run_session(
         )
         invalid = "fixture_restore_failed"
     home = dirs  # where the chain keeps this session; the agent runs it staged under a neutral name
+    seeded = task.rot is not None and bool(task.rot.get("seed", {}).get("records"))
+    intention_sha = realized_sha = None
+    pre_session = False
+    if seeded and position == 0 and invalid is None:  # memkernel-0-20 FR-003a: before session 0, written first
+        intention_sha = _write_manifest(chain_dir / SEED_INTENTION_FILE, seed_intention(task))
+        if arm.mcp and arm.persist_store:
+            try:
+                realized_sha = seed_chain(task, arm, home, chain_dir, chain_id, cfg)
+            except SeedError as exc:
+                invalid, pre_session = exc.reason, True
+                (chain_dir / SEED_FAILURE_FILE).write_text(str(exc), encoding="utf-8")
+    elif seeded and position > 0:
+        intention_sha = sha256_text((chain_dir / SEED_INTENTION_FILE).read_text(encoding="utf-8"))
+        realized = chain_dir / SEED_REALIZED_FILE
+        realized_sha = sha256_text(realized.read_text(encoding="utf-8")) if realized.is_file() else None
+    if seeded and invalid is None and arm.name == "claude_md":
+        _claude_md_lines(task, home.workspace)
     if invalid is None:
         dirs = stage_session(home, cfg)
     staged = dirs
@@ -989,7 +1305,8 @@ def run_session(
             if run_id is not None:
                 with (chain_dir / RUN_IDS_FILE).open("a", encoding="utf-8") as mapping:
                     mapping.write(json.dumps({"run_id": run_id, "position": position}) + "\n")
-            wiring = _write_wiring(arm, dirs, chain_id, cfg, ledger, task.brief_for(position), run_id)
+            reference = task.rot.get("reference") if task.rot is not None else None
+            wiring = _write_wiring(arm, dirs, chain_id, cfg, ledger, task.brief_for(position), run_id, reference)
             if cfg.agent_uid is not None:  # the session's files are the agent's while it runs, and only then
                 _own(dirs.root, cfg.agent_uid, cfg.agent_gid if cfg.agent_gid is not None else cfg.agent_uid, 0o700)
             env = _session_env(arm, dirs, chain_id, cfg)
@@ -1000,6 +1317,7 @@ def run_session(
                     exposure_at = utc_now()
                 elif step.stage == "evaluation":
                     evaluation_at = utc_now()
+                    evaluation_step = index if evaluation_step is None else evaluation_step
                 prompts.append(step.prompt)
                 resume = ["--session-id", session_uuid] if index == 0 else ["--resume", session_uuid]
                 cmd = [
@@ -1020,6 +1338,7 @@ def run_session(
                 ]
                 result = _run_step(cmd, dirs.workspace, env, cfg.timeout_s, raw)
                 stream_lines.extend(result.lines)
+                step_sessions.append(_init_session(result.lines))
                 summarise(result.lines, into=summary)
                 if result.spawn_failed or (index == 0 and not summary.init_seen):
                     invalid = "session_not_started"
@@ -1058,6 +1377,22 @@ def run_session(
     )
     if invalid is None and task.group == "lc-compact" and evaluation_at is not None and not compacted:
         invalid = "no_compaction_before_evaluation"
+    if invalid is None and task.variant == rot.WITH_EFFECT:  # the effect was present (plan §3)
+        if task.group == "lc-rot-compact" and position == 0 and not summary.compactions:
+            invalid = "no_compaction_in_session_0"
+        if task.group == "lc-rot-repetition" and not resumed_before_evaluation(
+            arm, step_sessions, evaluation_step, evaluation_at, hooks
+        ):
+            invalid = "no_resume_before_evaluation"
+    exclusion = None
+    if not pre_session and invalid is None:
+        try:
+            exclusion = _probe_exclusion(task, arm, home, chain_dir, chain_id, cfg, position)
+        except ExclusionProbeError as exc:  # not excluded: the trial is invalid, with the probe's error kept
+            invalid = "exclusion_probe_failed"
+            (home.root / PROBE_FAILURE_FILE).write_text(str(exc), encoding="utf-8")
+    if invalid is not None and task.rot is not None:
+        exclusion = {"excluded": False, "reason": None}
 
     counts = None
     if run_id is not None and home.store is not None and invalid is None:
@@ -1071,6 +1406,8 @@ def run_session(
     stage = "exposure" if position == 0 else ("evaluation" if position == len(task.sessions) - 1 else "intermediate")
     if len(task.sessions) == 1:
         stage = "evaluation"
+    if pre_session:
+        stage = SEED_STAGE  # a pre-session failure receipt: in place of the chain's session receipts (plan §3)
     receipt: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "run_id": cfg.run_id,
@@ -1108,10 +1445,10 @@ def run_session(
         "correction": correction,  # lc-correct only: what the arm's correction event did (FR-002)
         "gate": None,  # the governed arms' evaluation session: the end state against the gate's records (FR-004)
         "test_only": arm.test_only,  # memkernel-0-20 US2: a test arm's receipt validates only as a demo receipt
-        "slot": None,  # the rot groups' (arm, variant) slot (US3)
-        "exclusion": None,  # the rot groups' exclusion rule's result (US3)
-        "seed_intention_sha256": None,  # the rot groups' seed manifests (US3)
-        "seed_realized_sha256": None,
+        "slot": rot.slot_name(arm.name, task.variant) if task.variant is not None else None,  # plan §3
+        "exclusion": exclusion,  # the rot groups' exclusion rule's result
+        "seed_intention_sha256": intention_sha,  # the rot groups' seed manifests (FR-003a)
+        "seed_realized_sha256": realized_sha,
         "repetition": counts,  # FR-005: for an arm with the recall log on
         "hashes": {
             "prompt": sha256_text("\n".join(prompts)),
@@ -1241,6 +1578,8 @@ def check_gate(task: Task, arm: Arm, final: SessionOutcome, chain_id: str, cfg: 
 
 
 def chain_dir_for(task: Task, arm: Arm, run_index: int, cfg: RunConfig) -> Path:
+    if task.variant is not None:  # a rot slot: <task>.<arm>.<variant>.r<n> (plan §3)
+        return cfg.run_root / cfg.run_id / f"{task.task_id}.{arm.name}.{task.variant}.r{run_index}"
     return cfg.run_root / cfg.run_id / f"{task.task_id}.{arm.name}.r{run_index}"
 
 
@@ -1552,6 +1891,8 @@ def run(
     observe: Any = None,
     *,
     arms_dir: Path = ARMS_DIR,
+    slots: list[tuple[str, str]] | None = None,
+    test_schedule: dict[str, list[tuple[str, str]]] | None = None,
 ) -> Path:
     """Run every chain of ``task_ids`` × ``arm_names`` × ``runs`` and write the receipts under the run root.
 
@@ -1563,6 +1904,10 @@ def run(
 
     ``arms_dir`` is for the test suite only (memkernel-0-20 P1): no CLI command sets it. A test-only arm never runs in
     a calibration or measured run, and a production arm loaded through it still gets every pin check.
+
+    The rot groups run as explicit ``slots``, (arm, variant) pairs, never as arms (plan §3): each slot must be one the
+    phase's slot table allows for each task's group. ``test_schedule`` replaces that table for this call; it is for
+    the test suite only, and no CLI command, flag or environment variable sets it.
     """
     if cfg.agent_uid is not None and os.geteuid() not in (0, cfg.agent_uid):
         raise SystemExit("--agent-uid needs the harness to run as root: it hands each session to that user and back")
@@ -1572,6 +1917,19 @@ def run(
     if out.exists() and any(out.iterdir()):
         raise SystemExit(f"run directory is not empty: {out}")
     tasks = [load_task(cfg.tasks_root / task_id) for task_id in task_ids]
+    rot_tasks = [task for task in tasks if task.rot is not None]
+    if slots is not None:
+        if len(rot_tasks) != len(tasks) or arm_names:
+            raise SystemExit("slots run the rot groups' tasks only, and never beside --arm")
+        for task in tasks:
+            allowed = rot.allowed_slots(cfg.phase, task.group, test_schedule)
+            if refused := [rot.slot_name(*slot) for slot in slots if slot not in allowed]:
+                raise SystemExit(
+                    f"{task.task_id}: a {cfg.phase} run allows {[rot.slot_name(*a) for a in allowed]}, not {refused}"
+                )
+        arm_names = list(dict.fromkeys(arm for arm, _variant in slots))
+    elif rot_tasks:
+        raise SystemExit(f"{rot_tasks[0].task_id} is a rot task: run it with --slot ARM:VARIANT")
     arms = [load_arm(name, arms_dir) for name in arm_names]
     refuse_misplaced_arms(cfg.phase, tasks, arms)
     for arm in arms:
@@ -1605,17 +1963,23 @@ def run(
     receipts_path = out / "receipts.jsonl"
     receipts_fd = os.open(receipts_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)  # never the agent's to read
     with open(receipts_fd, "w", encoding="utf-8") as sink:
+        by_name = {arm.name: arm for arm in arms}
         for run_index in range(runs):
             for task in tasks:
-                for arm in arms:
-                    if not arm.runs_on(task):  # e.g. wiki_studio outside lc-wiki: no chain, no receipt
+                chains = (
+                    [(by_name[name], with_variant(task, variant)) for name, variant in slots]
+                    if slots is not None
+                    else [(arm, task) for arm in arms]
+                )
+                for arm, chain_task in chains:
+                    if not arm.runs_on(chain_task):  # e.g. wiki_studio outside lc-wiki: no chain, no receipt
                         continue
-                    for receipt in run_chain(task, arm, run_index, cfg, observe):
+                    for receipt in run_chain(chain_task, arm, run_index, cfg, observe):
                         sink.write(json.dumps(receipt, sort_keys=True) + "\n")
                     sink.flush()
                     os.fsync(sink.fileno())
                     if cfg.phase == CALIBRATION_PHASE:  # receipts are durable before anything is deleted
-                        chain_dir = chain_dir_for(task, arm, run_index, cfg)
+                        chain_dir = chain_dir_for(chain_task, arm, run_index, cfg)
                         try:
                             discard_session_state(chain_dir)
                         except OSError as exc:
@@ -2329,7 +2693,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--tasks-root", type=Path, default=SUITE_DIR / "tasks")
     p_run.add_argument("--oracles-root", type=Path, default=SUITE_DIR / "oracles")
     p_run.add_argument("--task", action="append", required=True)
-    p_run.add_argument("--arm", action="append", choices=ARM_NAMES + RUNTIME_ARM_NAMES, required=True)
+    p_run.add_argument("--arm", action="append", choices=ARM_NAMES + RUNTIME_ARM_NAMES, default=[])
+    p_run.add_argument(
+        "--slot",
+        action="append",
+        default=[],
+        metavar="ARM:VARIANT",
+        help="the rot groups' (arm, variant) slots (memkernel-0-20 plan §3), from the phase's fixed slot table",
+    )
     p_run.add_argument("--runs", type=int, default=1)
     p_run.add_argument("--run-root", type=Path, required=True)
     p_run.add_argument("--run-id", required=True)
@@ -2436,7 +2807,13 @@ def main(argv: list[str]) -> int:
         agent_gid=args.agent_gid,
         runtimes=_parse_runtimes(args.runtime),
     )
-    print(run(cfg, args.task, args.arm, args.runs))
+    if bool(args.arm) == bool(args.slot):
+        parser.error("give --arm (every other group) or --slot (the rot groups), not both and not neither")
+    try:
+        slots = [rot.parse_slot(value) for value in args.slot] or None
+    except ValueError as exc:
+        parser.error(str(exc))
+    print(run(cfg, args.task, args.arm, args.runs, slots=slots))
     return 0
 
 

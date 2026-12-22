@@ -77,6 +77,11 @@ the API. The production `memkernel_fixed` arm is not in this build (P1).
   `eval/lifecycle-suite/results/`
 
 ## US3: task conditions, variants, seeding, exclusions and qualification (PR 3; FR-003, FR-003a, FR-006)
+- [ ] The stub agent fires SessionStart with `source: resume` on `--resume` and with `source: compact` after a
+  compaction, and SessionEnd when each invocation ends, as Claude Code does; it keeps the session id on `--resume`. The
+  stub chain's expected hooks are updated
+- [ ] The blinding test also checks the stream, the ledger and the recall-log copy, and also runs with `memkernel_05`
+  in the 0.5 CI job
 - [ ] `task.json` fields `rot`, `variants.effect_removed`, `seed`, `reference`, `exclusion`, validated on load
 - [ ] Explicit slots: `--slot ARM:VARIANT` (variants `with_effect`, `effect_removed`), chain id
   `<task>.<arm>.<variant>.r<n>`, receipt `slot`; the allowed slots fixed per phase and group (plan.md's table), any
@@ -86,7 +91,9 @@ the API. The production `memkernel_fixed` arm is not in this build (P1).
   tests: not in any parser or `--help`, no environment variable reaches it, and a test schedule naming production arms
   still gets the pin checks
 - [ ] Effect present: `lc-rot-compact:with_effect` invalid without a compaction in session 0;
-  `lc-rot-repetition:with_effect` invalid without a SessionStart `resume` before the evaluation step (tests)
+  `lc-rot-repetition:with_effect` valid, for every arm, only if a step after the first and before the evaluation step
+  has an `init` event with the first step's session id, and, for an arm that wires SessionStart, a SessionStart
+  `resume` before the evaluation step (tests, including a resume that comes back with another session id)
 - [ ] Completeness: `qualify.py` and `report.py` refuse unless every scheduled `(chain, slot, run)` is present exactly
   once, as all its session receipts each recorded once, or one pre-session failure receipt and no session receipt
   (tests)
@@ -110,7 +117,8 @@ the API. The production `memkernel_fixed` arm is not in this build (P1).
   and an interruption after seeding, which leaves the phase refused by completeness)
 - [ ] `claude_md` gets the records as `CLAUDE.md` lines; `bare` and `informed_rot` get none
 - [ ] After each memkernel-arm session the runner calls `probe` and records `exclusion` (`non_checkpoint_fact`;
-  `seed_record_gone`: superseded, withdrawn or missing)
+  `seed_record_gone`: superseded, withdrawn or missing); a probe that cannot run makes the session invalid
+  (`exclusion_probe_failed`), not excluded (test)
 - [ ] `qualify.py`'s rule for the measured rot groups, with each failure reason (SC-2)
 - [ ] Scoring as `chain_verdicts`: over valid `memkernel_fixed`/`memkernel_05` pairs; a trial excluded in either arm
   removes that pair (tests)

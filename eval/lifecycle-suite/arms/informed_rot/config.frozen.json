@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "arm": "informed_rot",
+  "note": "The rot groups' informed reference (specs/memkernel-0-20-context-rescue-evidence FR-006): bare, plus the rot task's reference brief in its instruction for every session. Calibration (and pilot) only; never a measured arm. lc-correct's informed arm is unchanged.",
+  "persist": {
+    "workspace": false,
+    "transcripts": false,
+    "store": false
+  },
+  "instruction": "instruction.md",
+  "allowed_tools": [
+    "Read",
+    "Grep",
+    "Glob",
+    "Bash",
+    "Write",
+    "Edit"
+  ],
+  "mcp": false,
+  "hooks": [],
+  "groups": [
+    "lc-rot-compact",
+    "lc-rot-distractor",
+    "lc-rot-repetition",
+    "lc-rot-dilution",
+    "lc-rot-resume"
+  ],
+  "phases": [
+    "calibration"
+  ]
+}

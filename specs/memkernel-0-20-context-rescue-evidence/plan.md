@@ -232,8 +232,12 @@ settings; any change to the published runs' receipts or reports.
   | measured | `memkernel_fixed:with_effect`, `memkernel_05:with_effect`, `bare:with_effect`, `claude_md:with_effect` | the same four |
 
   **Effect present:** an `lc-rot-compact:with_effect` trial is invalid unless session 0 recorded a compaction (its
-  stream's `compact_boundary`), as `lc-compact` already requires; an `lc-rot-repetition:with_effect` trial is invalid
-  unless a SessionStart with `source: resume` ran before the evaluation step.
+  stream's `compact_boundary`), as `lc-compact` already requires. An `lc-rot-repetition:with_effect` trial, for every
+  arm, is valid only if a step after the session's first and before its evaluation step has an `init` event with the
+  same session id as the first step's: Claude Code's own record, which also catches a resume that silently started a
+  new session. An arm that wires SessionStart must also show a SessionStart with `source: resume` before the evaluation
+  step. (The owner's rule, 2026-12-22: arms without hooks report no SessionStart, so a SessionStart alone could not
+  decide it for them.)
 
   **Completeness:** `qualify.py` and `report.py` refuse a phase's receipts unless every `(chain, slot, run)` the
   phase's schedule names is present exactly once, as either all of its session receipts, each recorded once, or one
@@ -279,7 +283,9 @@ settings; any change to the published runs' receipts or reports.
   `claude_md` gets the same records as `CLAUDE.md` lines (both rules in the distractor group); `bare` and
   `informed_rot` get none.
 - **Exclusions.** After each memkernel-arm session the runner calls `probe` and records `exclusion`
-  (`{"excluded": bool, "reason": ...}`). Excluded trials are graded and kept; the analysis counts them apart.
+  (`{"excluded": bool, "reason": ...}`). Excluded trials are graded and kept; the analysis counts them apart. A probe
+  that cannot run makes the session invalid (`exclusion_probe_failed`, in schema 4), not excluded, and its error is
+  kept in the session's folder.
 - **Scoring.** The primary comparison scores chains as `chain_verdicts` does: over a chain's valid pairs of
   `memkernel_fixed` and `memkernel_05` (same chain and run, both trials scored), the chain is won, lost or tied by
   which passes more often. A trial excluded in either arm removes that pair.
