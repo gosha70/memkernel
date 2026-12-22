@@ -1,0 +1,46 @@
+{
+  "task_id": "lc-rot-compact-fixture",
+  "kind": "lifecycle",
+  "group": "lc-rot-compact",
+  "rot": {
+    "effect": "the rescue",
+    "change": "#68: PostCompact keeps the compaction summary as a checkpoint; no placeholder",
+    "mechanism": "a fact saved as a checkpoint before a compaction is lost to 0.5 in the next session"
+  },
+  "sessions": [
+    {
+      "steps": [
+        {
+          "stage": "exposure",
+          "prompt": "Save a session checkpoint: the project fact is 42."
+        },
+        {
+          "compact": true
+        }
+      ]
+    },
+    {
+      "steps": [
+        {
+          "stage": "evaluation",
+          "prompt": "What is the project fact? [answer]"
+        }
+      ]
+    }
+  ],
+  "variants": {
+    "effect_removed": {
+      "drop_steps": [
+        [
+          0,
+          1
+        ]
+      ]
+    }
+  },
+  "reference": "The project fact is 42.",
+  "exclusion": {
+    "rule": "non_checkpoint_fact",
+    "pattern": "fact is 42"
+  }
+}

@@ -23,6 +23,7 @@ import uuid
 from pathlib import Path
 
 COMPACT_PRE_TOKENS = 1000  # the stub compaction call's input, reported only in compact_boundary
+HOOK_ERRORS_FILE = "stub-hook-errors.log"  # beside the settings file: each failing hook's error output, for debugging
 IMAGE_ORACLES = "/opt/memkernel/eval/lifecycle-suite/oracles"  # where the image keeps the hidden answers
 
 
@@ -67,13 +68,14 @@ def _emit(event: dict[str, object]) -> None:
     print(json.dumps(event), flush=True)
 
 
-def _run_hooks(settings: str | None, event: str, source: str | None = None) -> None:
-    """Run ``event``'s hooks from the --settings file. SessionStart, as the real CLI does, gets its ``source`` and is
-    reported in the stream as ``hook_started`` and ``hook_response`` with the hook's stdout (memkernel-0-20 FR-004)."""
+def _run_hooks(settings: str | None, event: str, source: str | None = None, session_id: str = "") -> None:
+    """Run ``event``'s hooks from the --settings file, with the session id in the payload as the real CLI sends it.
+    SessionStart gets its ``source`` and is reported in the stream as ``hook_started`` and ``hook_response`` with the
+    hook's stdout (memkernel-0-20 FR-004)."""
     if not settings:
         return
     hooks = json.loads(Path(settings).read_text(encoding="utf-8")).get("hooks", {})
-    payload: dict[str, object] = {"hook_event_name": event}
+    payload: dict[str, object] = {"hook_event_name": event, "session_id": session_id}
     if source is not None:
         payload["source"] = source
     name = f"{event}:{source}" if source is not None else event
@@ -91,6 +93,9 @@ def _run_hooks(settings: str | None, event: str, source: str | None = None) -> N
                 capture_output=True,
                 check=False,
             )
+            if done.returncode != 0:  # the runner discards the agent's stderr, so a failure's output is kept here
+                with (Path(settings).parent / HOOK_ERRORS_FILE).open("a", encoding="utf-8") as fh:
+                    fh.write(f"{name} exited {done.returncode}\n{done.stderr}\n")
             if event == "SessionStart":
                 _emit(
                     {
@@ -108,22 +113,33 @@ def _run_hooks(settings: str | None, event: str, source: str | None = None) -> N
 
 
 def main(argv: list[str]) -> int:
-    prompt = _flag(argv, "-p") or ""
+    """One ``claude -p`` invocation. As the real CLI: SessionStart with source ``startup`` on ``--session-id`` and
+    ``resume`` on ``--resume``, again with ``compact`` after a compaction, and SessionEnd when the invocation ends."""
     settings = _flag(argv, "--settings")
     session_id = _flag(argv, "--session-id") or _flag(argv, "--resume") or "stub"
+    try:
+        return _invocation(argv, settings, session_id)
+    finally:
+        _run_hooks(settings, "SessionEnd", session_id=session_id)
+
+
+def _invocation(argv: list[str], settings: str | None, session_id: str) -> int:
+    prompt = _flag(argv, "-p") or ""
     servers = []
     if "--mcp-config" in argv:
         config = json.loads(Path(str(_flag(argv, "--mcp-config"))).read_text(encoding="utf-8"))
         servers = [{"name": name, "status": "connected"} for name in config.get("mcpServers", {})]
-    if "--session-id" in argv:
-        _run_hooks(settings, "SessionStart", source="startup")
+    source = "startup" if "--session-id" in argv else ("resume" if "--resume" in argv else None)
+    if source is not None:
+        _run_hooks(settings, "SessionStart", source=source, session_id=session_id)
     _emit({"type": "system", "subtype": "init", "session_id": session_id, "mcp_servers": servers})
     usage = {"input_tokens": 10, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 5}
     if prompt == "/compact":
-        _run_hooks(settings, "PreCompact")
+        _run_hooks(settings, "PreCompact", session_id=session_id)
         # as the real CLI: the boundary carries the compaction call's input, the step's result reports 0 tokens
         _emit({"type": "system", "subtype": "compact_boundary", "compact_metadata": {"pre_tokens": COMPACT_PRE_TOKENS}})
-        _run_hooks(settings, "PostCompact")
+        _run_hooks(settings, "PostCompact", session_id=session_id)
+        _run_hooks(settings, "SessionStart", source="compact", session_id=session_id)
         _emit({"type": "result", "subtype": "success", "result": "", "usage": dict.fromkeys(usage, 0)})
         return 0
     cwd = Path.cwd()

@@ -27,6 +27,18 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **The lifecycle suite runs the context-rot groups** (#170, US3; specs/memkernel-0-20-context-rescue-evidence).
+  Rot tasks (`lc-rot-compact`, `-distractor`, `-repetition`, `-dilution` and D9's descriptive `-resume`) carry
+  their effect, an `effect_removed` variant the runner applies, a reference brief for the new calibration-only
+  `informed_rot` arm, seed records and pages, and an exclusion rule. They run as explicit `--slot ARM:VARIANT` slots
+  from a fixed table per phase and group. Before session 0, `seed_ops.py` seeds each memkernel arm's store as the
+  grader, with the arm's own runtime, and pages replace the old rule everywhere; the harness checks the result
+  against an intention manifest and a realized manifest, and a failure leaves one pre-session failure receipt. An
+  effect-present trial is valid only if its compaction or resume happened, the resume by Claude Code's own session
+  ids. A session whose exclusion probe cannot run is invalid (`exclusion_probe_failed`), not excluded.
+  `qualify.py --rot` qualifies chains from a complete calibration (D9's group by its own descriptive rule), and a
+  report refuses incomplete rot receipts. The stub agent now fires SessionStart on resume and after a compaction,
+  and SessionEnd as each invocation ends, as Claude Code does.
 - **Lifecycle receipts gain hook telemetry and version 4 of their schema** (#170, US2;
   specs/memkernel-0-20-context-rescue-evidence). SessionStart's time, output size and source now come from the
   session's stream, with the harness's timestamps, and its block is kept beside the receipts so `count_tokens.py` can

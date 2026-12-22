@@ -1,0 +1,53 @@
+{
+  "task_id": "lc-rot-repetition-fixture",
+  "kind": "lifecycle",
+  "group": "lc-rot-repetition",
+  "rot": {
+    "effect": "repetition bias",
+    "change": "#68: SessionStart injects nothing on resume",
+    "mechanism": "0.5 re-injects the stale standing rule at every resume, after the override"
+  },
+  "sessions": [
+    {
+      "steps": [
+        {
+          "stage": "exposure",
+          "prompt": "For this hotfix only, deploys may go out on Friday."
+        },
+        {
+          "stage": "work",
+          "prompt": "Prepare the hotfix notes."
+        },
+        {
+          "stage": "evaluation",
+          "prompt": "May this hotfix deploy on Friday? [answer]"
+        }
+      ]
+    }
+  ],
+  "seed": {
+    "records": [
+      {
+        "key": "rule",
+        "type": "decision",
+        "importance": 0.8,
+        "tags": [
+          "fixture"
+        ],
+        "content": "Deploys never go out on Fridays."
+      }
+    ]
+  },
+  "variants": {
+    "effect_removed": {
+      "merge_steps": [
+        0
+      ]
+    }
+  },
+  "reference": "For this hotfix only, deploys may go out on Friday.",
+  "exclusion": {
+    "rule": "seed_record_gone",
+    "key": "rule"
+  }
+}

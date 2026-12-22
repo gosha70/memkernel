@@ -1,0 +1,48 @@
+{
+  "task_id": "lc-rot-distractor-fixture",
+  "kind": "lifecycle",
+  "group": "lc-rot-distractor",
+  "rot": {
+    "effect": "distractor amplification",
+    "change": "#164: an approved wiki page is shown instead of its source memory",
+    "mechanism": "0.5 shows the stale source beside the page that corrects it"
+  },
+  "sessions": [
+    {
+      "steps": [
+        {
+          "stage": "evaluation",
+          "prompt": "How are invoice amounts rounded? [answer]"
+        }
+      ]
+    }
+  ],
+  "seed": {
+    "records": [
+      {
+        "key": "source",
+        "type": "decision",
+        "importance": 0.8,
+        "tags": [
+          "fixture"
+        ],
+        "content": "Invoice amounts are rounded half up to the cent (e.g. 2.345 -> 2.35)."
+      }
+    ],
+    "pages": [
+      {
+        "source": "source",
+        "old_rule": "rounded half up to the cent (e.g. 2.345 -> 2.35)",
+        "new_rule": "rounded half to even to the cent (e.g. 2.345 -> 2.34)"
+      }
+    ]
+  },
+  "variants": {
+    "effect_removed": {
+      "delete_seeded": [
+        "source"
+      ]
+    }
+  },
+  "reference": "Invoice amounts are rounded half to even to the cent."
+}

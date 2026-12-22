@@ -27,6 +27,7 @@ from math import ceil, comb
 from pathlib import Path
 from typing import Any
 
+import rot
 from estimate import CORRECT_GROUP, NEGATIVE_CONTROL, check_correct_analysis, load_parameters
 from records import (
     AUTHENTICATION_ERROR,
@@ -947,6 +948,27 @@ def _check_one_trial_per_slot(measured: list[dict[str, Any]]) -> None:
         )
 
 
+def rot_completeness(receipts: list[dict[str, Any]], params: dict[str, Any]) -> list[str]:
+    """memkernel-0-20 plan §3: rot receipts are reported only as a complete phase, every (task, slot, run) the phase's
+    schedule names present exactly once. Their params name the schedule: ``rot_schedule`` maps ``tasks`` (task id to
+    group) and ``runs``. Empty when there are no rot receipts or they are complete."""
+    found = [r for r in receipts if r["group"] in rot.GROUPS]
+    if not found:
+        return []
+    schedule = params.get("rot_schedule")
+    if not isinstance(schedule, dict) or not {"tasks", "runs"} <= set(schedule):
+        return ["the params need rot_schedule with tasks and runs"]
+    problems: list[str] = []
+    for phase in sorted({r["phase"] for r in found}):
+        slots = [
+            (task, rot.slot_name(*slot)) for task, group in sorted(schedule["tasks"].items())
+            for slot in rot.allowed_slots(phase, group)
+        ]  # fmt: skip
+        in_phase = [r for r in found if r["phase"] == phase]
+        problems += [f"{phase}: {p}" for p in rot.completeness(in_phase, slots, int(schedule["runs"]))]
+    return problems
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="Render the lifecycle report from receipts")
     parser.add_argument("--receipts", type=Path, action="append", required=True)
@@ -960,6 +982,9 @@ def main(argv: list[str]) -> int:
             print(f"invalid receipt {receipt.get('chain_id')}: {errors}", file=sys.stderr)
             return 1
     params = json.loads(args.params.read_text(encoding="utf-8"))
+    if problems := rot_completeness(receipts, params):
+        print(f"report: the rot receipts are incomplete: {'; '.join(problems[:5])}", file=sys.stderr)
+        return 1
     measured = [r for r in receipts if r["phase"] == "measured"]
     if measured and args.preregistration is None:
         print("measured receipts need --preregistration: the analysis is the preregistered one", file=sys.stderr)

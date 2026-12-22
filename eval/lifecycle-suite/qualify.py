@@ -26,6 +26,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
+import rot
 from records import read_receipts
 
 CORRECT_GROUP = "lc-correct"
@@ -104,7 +105,7 @@ def qualify(receipts: list[dict[str, Any]], tasks: list[str], runs: int) -> dict
     return {"qualified": qualified, "dropped": dropped, "chains": table, "tasks": tasks, "runs": runs}
 
 
-def _count(answers: list[str | None]) -> dict[str, int]:
+def _count(answers: list[str | None] | list[str]) -> dict[str, int]:
     counts: dict[str, int] = defaultdict(int)
     for answer in answers:
         counts[str(answer)] += 1
@@ -113,6 +114,53 @@ def _count(answers: list[str | None]) -> dict[str, int]:
 
 def _fmt(counts: dict[str, int]) -> str:
     return ", ".join(f"{k} {v}" for k, v in counts.items()) or "none"
+
+
+def qualify_rot(receipts: list[dict[str, Any]], tasks: dict[str, str], runs: int) -> dict[str, Any]:
+    """The rot groups' calibration (memkernel-0-20 FR-006, plan §3): ``tasks`` maps each rot task to its group.
+
+    Raises ``ValueError`` unless the receipts are exactly the calibration's schedule (every task's allowed slots for
+    ``runs`` runs, rot.completeness) and none is a test arm's. A measured group's chain qualifies by rot.qualify_chain;
+    D9's lc-rot-resume chain is eligible, descriptively and outside the Holm family, by rot.resume_eligible.
+    """
+    for r in receipts:
+        if r["group"] not in rot.GROUPS or r["phase"] != "calibration":
+            raise ValueError(f"{r['chain_id']}: a {r['phase']} {r['group']} receipt is not a rot calibration receipt")
+        if r.get("test_only"):
+            raise ValueError(f"{r['chain_id']}: a test-only arm's receipt is never calibration evidence")
+    schedule = [
+        (task, rot.slot_name(*slot)) for task, group in sorted(tasks.items())
+        for slot in rot.allowed_slots("calibration", group)
+    ]  # fmt: skip
+    if problems := rot.completeness(receipts, schedule, runs):
+        raise ValueError(f"incomplete calibration: {len(problems)} problem(s), e.g. {'; '.join(problems[:3])}")
+    results = rot.slot_results(receipts)
+    rows: list[dict[str, Any]] = []
+    qualified: list[str] = []
+    eligible: list[str] = []
+    dropped: list[dict[str, str]] = []
+    for task, group in sorted(tasks.items()):
+        by_slot = results.get(task, {})
+        descriptive = group == rot.RESUME_GROUP
+        ok, reason = rot.resume_eligible(by_slot) if descriptive else rot.qualify_chain(by_slot)
+        if ok:
+            (eligible if descriptive else qualified).append(task)
+        else:
+            dropped.append({"task_id": task, "reason": reason})
+        counts = {slot: _count(list(found)) for slot, found in sorted(by_slot.items())}
+        rows.append({"task_id": task, "group": group, "slots": counts, "ok": ok, "reason": reason})
+    return {"chains": rows, "qualified": qualified, "eligible": eligible, "dropped": dropped}
+
+
+def render_rot(result: dict[str, Any]) -> str:
+    lines = ["| Chain | Group | Slots (results) | Qualified or eligible |", "|---|---|---|---|"]
+    for row in result["chains"]:
+        slots = "; ".join(f"{slot}: {_fmt(counts)}" for slot, counts in row["slots"].items())
+        lines.append(
+            f"| {row['task_id']} | {row['group']} | {slots} | {'yes' if row['ok'] else 'no: ' + row['reason']} |"
+        )
+    lines += ["", f"Qualified (measured groups): {len(result['qualified'])}; eligible (D9): {len(result['eligible'])}."]
+    return "\n".join(lines)
 
 
 def render(result: dict[str, Any]) -> str:
@@ -136,7 +184,24 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--runs", type=int, required=True, help="R_cal: the runs per chain per arm the run made")
     parser.add_argument("--tasks-root", type=Path, default=SUITE_DIR / "tasks")
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--rot", action="store_true", help="qualify the rot groups' chains (memkernel-0-20 FR-006)")
     args = parser.parse_args(argv)
+    if args.rot:
+        rot_tasks = {}
+        for path in sorted(p for p in args.tasks_root.iterdir() if (p / "task.json").is_file()):
+            group = json.loads((path / "task.json").read_text(encoding="utf-8"))["group"]
+            if group in rot.GROUPS:
+                rot_tasks[path.name] = group
+        try:
+            result = qualify_rot(read_receipts(args.receipts), rot_tasks, args.runs)
+        except ValueError as exc:
+            print(f"qualify: {exc}", file=sys.stderr)
+            return 2
+        result["receipts_sha256"] = hashlib.sha256(args.receipts.read_bytes()).hexdigest()
+        print(render_rot(result))
+        if args.out is not None:
+            args.out.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        return 0
     tasks = sorted(p.name for p in args.tasks_root.iterdir() if p.name.startswith(f"{CORRECT_GROUP}-"))
     try:
         result = qualify(read_receipts(args.receipts), tasks, args.runs)

@@ -164,6 +164,9 @@
         "session_state_missing",
         "seed_failed",
         "seed_mismatch",
+        "no_compaction_in_session_0",
+        "no_resume_before_evaluation",
+        "exclusion_probe_failed",
         null
       ]
     },
