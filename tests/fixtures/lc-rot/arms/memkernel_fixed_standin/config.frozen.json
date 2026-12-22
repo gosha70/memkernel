@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "arm": "memkernel_fixed_standin",
+  "note": "TEST ONLY: a stand-in for memkernel_fixed until memkernel 0.10.0 is published (specs/memkernel-0-20-context-rescue-evidence P1). It runs the current checkout on a named runtime with all four hooks, the recall log on and capture off. The runner refuses it in every paid phase and through every CLI command.",
+  "test_only": true,
+  "persist": {
+    "workspace": false,
+    "transcripts": false,
+    "store": true
+  },
+  "instruction": "instruction.md",
+  "allowed_tools": [
+    "Read",
+    "Grep",
+    "Glob",
+    "Bash",
+    "Write",
+    "Edit",
+    "mcp__memkernel__retain",
+    "mcp__memkernel__recall",
+    "mcp__memkernel__get",
+    "mcp__memkernel__forget",
+    "mcp__memkernel__promote",
+    "mcp__memkernel__consolidate",
+    "mcp__memkernel__ask",
+    "mcp__memkernel__wiki_export",
+    "mcp__memkernel__wiki_import"
+  ],
+  "mcp": true,
+  "hooks": [
+    "SessionStart",
+    "PreCompact",
+    "PostCompact",
+    "SessionEnd"
+  ],
+  "runtime": "standin",
+  "env": {
+    "MEMKERNEL_RECALL_LOG": "1",
+    "MEMKERNEL_CAPTURE": "0"
+  }
+}

@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "arm": "memkernel_05",
+  "note": "The 0.5 code (641a508, 0.5.0rc1) with its three lifecycle hooks and the frozen memkernel arm's instruction and tools, run on its own pinned runtime: the baseline of #170's context-rescue measurement (specs/memkernel-0-20-context-rescue-evidence FR-002).",
+  "persist": {
+    "workspace": false,
+    "transcripts": false,
+    "store": true
+  },
+  "instruction": "instruction.md",
+  "allowed_tools": [
+    "Read",
+    "Grep",
+    "Glob",
+    "Bash",
+    "Write",
+    "Edit",
+    "mcp__memkernel__retain",
+    "mcp__memkernel__recall",
+    "mcp__memkernel__get",
+    "mcp__memkernel__forget",
+    "mcp__memkernel__promote",
+    "mcp__memkernel__consolidate",
+    "mcp__memkernel__ask",
+    "mcp__memkernel__wiki_export",
+    "mcp__memkernel__wiki_import"
+  ],
+  "mcp": true,
+  "hooks": [
+    "SessionStart",
+    "PreCompact",
+    "PostCompact"
+  ],
+  "runtime": "mk05",
+  "pin": {
+    "version": "0.5.0rc1",
+    "source": {
+      "kind": "source_archive",
+      "commit": "641a508a2289b2d20775e6d149a0bb47678d1621",
+      "archive_sha256": "41375f14a7aa5497f3a6e4965290a2d7c8ba7e9b27fff408093236fdc806105a",
+      "lock_sha256": "1e7cf3b72676efbc43642054056a6426581698a29f7d55a97d42272afaf9ef34"
+    },
+    "requirements": {
+      "requirements.txt": "3823a4eb053f402c4088425bd8bce592e0ed5981f49c7acdcdffa5911f44b5d8",
+      "requirements-torch-cpu.txt": "d661e7367442f045c0e571519ee2c97d319b669dfbee073fa4b22d827cb66097"
+    },
+    "hooks": {
+      "ref": "641a508a2289b2d20775e6d149a0bb47678d1621",
+      "files": {
+        "session-start.py": "684f78930ac9c9df611070618d1552df881981b84325f11169a31304fb30ab76",
+        "pre-compact.py": "880ed38deadff5bd8dd866fc7be5e63eb6439042455fe3abe43b9235e025a298",
+        "post-compact.py": "a5fa3c2bfcf36f4077173211a75a04281e581310da69df70dda957b4e36dc91c"
+      }
+    }
+  }
+}

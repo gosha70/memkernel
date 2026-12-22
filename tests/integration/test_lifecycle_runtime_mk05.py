@@ -1,0 +1,159 @@
+# Copyright (c) 2026 EGOGE
+# SPDX-License-Identifier: Apache-2.0
+"""The exact 0.5 runtime (specs/memkernel-0-20-context-rescue-evidence P2, US1): installed from the committed files by
+eval/lifecycle-suite/install_runtime_mk05.sh, it reports 0.5.0rc1, passes memkernel_05's pin check, completes an MCP
+initialize with its server started as the runner starts it, and runs its session-start hook on an empty store. No
+receipts: the stub chain beside the test-only stand-in comes with schema 4 (US2), since schema 3 names neither arm.
+
+Runs where the runtime is installed: the 0.5 CI job sets ``MK05_RUNTIME`` to its root. Elsewhere it is skipped.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import queue
+import subprocess
+import sys
+import threading
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tests.unit._lifecycle_suite import SUITE_DIR, load
+
+MK05_ROOT = os.environ.get("MK05_RUNTIME")
+pytestmark = [
+    pytest.mark.integration,
+    pytest.mark.skipif(not MK05_ROOT, reason="needs the 0.5 runtime: MK05_RUNTIME=ROOT from install_runtime_mk05.sh"),
+]
+
+runner = load("runner")
+
+MK05 = "memkernel_05"
+HEADING_0_5 = "## Recovered from MemKernel (session start)"  # 641a508's src/memkernel/lifecycle.py
+TIMEOUT_S = 300.0  # the first start loads the embedding model
+
+
+def _mk05() -> Any:
+    root = Path(str(MK05_ROOT))
+    return runner.Runtime(name="mk05", python=str(root / "venv" / "bin" / "python"), hooks_dir=root / "hooks")
+
+
+def _session(tmp_path: Path) -> tuple[Any, Any, Any]:
+    """The arm, a run configuration with the 0.5 runtime, and an empty session laid out as the runner lays it out."""
+    cfg = runner.RunConfig(
+        run_root=tmp_path / "runs",
+        run_id="smoke",
+        phase="demo",
+        model="stub",
+        code_sha="smoke",
+        preregistration_sha256=None,
+        agent_cmd=(sys.executable, str(SUITE_DIR / "stub_agent.py")),
+        memkernel_cmd="stub-memkernel",
+        memkernel_python=sys.executable,
+        tasks_root=SUITE_DIR / "fixtures" / "demo-tasks",
+        oracles_root=SUITE_DIR / "fixtures" / "demo-oracles",
+        runtimes={"mk05": _mk05()},
+    )
+    session = tmp_path / "s0"
+    dirs = runner.SessionDirs(
+        root=session,
+        workspace=session / "workspace",
+        home=session / "home",
+        config=session / "config",
+        memory_dir=None,
+        store=tmp_path / "store",
+        namespace="primary",
+    )
+    for path in (dirs.workspace, dirs.home, dirs.config):
+        path.mkdir(parents=True)
+    return runner.load_arm(MK05), cfg, dirs
+
+
+def _with_model_cache(env: dict[str, str]) -> dict[str, str]:
+    """The session's settings, plus this machine's embedding-model cache (the session's HOME is a fresh folder)."""
+    cache = os.environ.get("HF_HOME") or str(Path.home() / ".cache" / "huggingface")
+    return {**env, "HF_HOME": cache}
+
+
+def test_the_0_5_runtime_reports_0_5_0rc1_in_isolated_mode() -> None:
+    reported = subprocess.run(
+        [_mk05().python, "-I", "-c", "import importlib.metadata as m; print(m.version('memkernel'))"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert reported.stdout.strip() == "0.5.0rc1"
+
+
+def test_memkernel_05_passes_its_pin_check() -> None:
+    runner.check_runtime_pin(runner.load_arm(MK05), _mk05())
+
+
+def test_the_0_5_mcp_server_started_as_the_runner_starts_it_completes_an_initialize(tmp_path: Path) -> None:
+    arm, cfg, dirs = _session(tmp_path)
+    server = runner._mcp_server(arm, cfg)
+    assert server == {"command": _mk05().python, "args": ["-I", "-m", runner.MCP_MODULE]}
+    env = _with_model_cache(runner._memkernel_env(dirs, "smoke", cfg, arm.wiki_governed, arm.env))
+    env["PATH"] = os.environ.get("PATH", "")
+    process = subprocess.Popen(
+        [server["command"], *server["args"]],
+        cwd=dirs.workspace,
+        env=env,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    lines: queue.Queue[str] = queue.Queue()
+
+    def read() -> None:
+        assert process.stdout is not None
+        for line in process.stdout:
+            lines.put(line)
+
+    threading.Thread(target=read, daemon=True).start()
+    request = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "smoke", "version": "0"},
+        },
+    }
+    try:
+        assert process.stdin is not None
+        process.stdin.write(json.dumps(request) + "\n")
+        process.stdin.flush()
+        try:
+            response = json.loads(lines.get(timeout=TIMEOUT_S))
+        except queue.Empty:
+            pytest.fail(f"no initialize response in {TIMEOUT_S:.0f} s")
+    finally:
+        process.kill()
+        stderr = process.communicate(timeout=30)[1]
+    assert response.get("id") == 1 and "result" in response, (response, stderr[-2000:])
+    assert response["result"]["serverInfo"]["name"], response
+
+
+def test_the_0_5_session_start_hook_runs_isolated_from_its_hooks_folder_on_an_empty_store(tmp_path: Path) -> None:
+    arm, cfg, dirs = _session(tmp_path)
+    command = runner._hook_target(arm, cfg, "SessionStart")
+    assert command == [_mk05().python, "-I", str(_mk05().hooks_dir / "session-start.py")]
+    env = _with_model_cache(runner._session_env(arm, dirs, "smoke", cfg))
+    payload = {"hook_event_name": "SessionStart", "source": "startup", "session_id": "smoke"}
+    completed = subprocess.run(
+        command,
+        cwd=_mk05().hooks_dir,
+        env=env,
+        input=json.dumps(payload),
+        capture_output=True,
+        text=True,
+        timeout=TIMEOUT_S,
+    )
+    assert completed.returncode == 0, completed.stderr[-2000:]
+    assert completed.stdout.startswith(HEADING_0_5), completed.stdout[:500]

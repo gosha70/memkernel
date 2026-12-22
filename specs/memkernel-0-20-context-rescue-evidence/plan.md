@@ -23,7 +23,7 @@ origin:
 
 # Plan: the no-spend harness build for #170 (D6 step 2)
 
-Status: **draft, 2026-12-20, seventh revision, for the owner's review.** Nothing is built. The spec is `spec.md`
+Status: **draft, 2026-12-20, seventh revision; brought in line with tasks.md on 2026-12-22.** Nothing is built. The spec is `spec.md`
 (its decisions D1–D10 are recorded there, with D10's amendment (d) in PR #199). The owner decided P1–P5 and approved
 G1's pricing method on 2026-12-20 (below); G1 approves the method only, not prices, an allowance, a limit or any paid
 run. This plan covers D6 step 2 only: the harness changes, tested with the stub agent and
@@ -145,23 +145,27 @@ settings; any change to the published runs' receipts or reports.
   CI job that runs that test checks out the full history (`fetch-depth: 0`), so `641a508` is present.
 - **No production `memkernel_fixed` yet (P1).** A test-only stand-in, `tests/fixtures/lc-rot/arms/memkernel_fixed_standin/`,
   runs the current checkout with the four hooks, the recall log on and capture off. It is marked `test_only`. It is
-  reachable only from the test suite, through two internal keyword parameters of the runner's functions: the arms
-  directory, and a **test schedule** that replaces the phase's slot table (below) for that call. No CLI command, flag,
-  phase or environment variable sets either: `runner.py run`, `demo` and every other command load arms from
-  `eval/lifecycle-suite/arms/` only, use the fixed slot table, and refuse a `test_only` arm; there is no `test` phase.
-  Confinement tests: neither parameter appears in any command's argument parser or `--help`; setting any environment
-  variable does not reach them; a `test_only` arm or an out-of-tree arm is refused through every CLI path; and a test
-  schedule naming a production phase's arms still gets the pin checks. The
-  production `arms/memkernel_fixed/`
-  is added in its own PR once 0.10.0 is published, with the wheel's sha256 and the `v0.10.0` hooks' tag and hashes.
+  reachable only from the test suite, through an internal keyword parameter of the runner's functions, the arms
+  folder. No CLI command, flag, phase or environment variable sets it: `runner.py run`, `demo` and every other command
+  load arms from `eval/lifecycle-suite/arms/` only and refuse a `test_only` arm, and a paid phase refuses one however
+  it was loaded; there is no `test` phase. Confinement tests: the parameter appears in no command's argument parser or
+  `--help`; no environment variable reaches it; a `test_only` arm or an out-of-tree arm is refused through every CLI
+  path; and a production arm loaded through the arms folder still gets the pin checks. (The second internal
+  parameter, the test schedule, comes with the slots in §3.) The production `arms/memkernel_fixed/` is added in its
+  own PR once 0.10.0 is published, with the wheel's sha256 and the `v0.10.0` hooks' tag and hashes.
+- **The schema guard, until PR 2.** Schema 3 lists neither `memkernel_05` nor the stand-in, so neither could write a
+  valid receipt. `run` refuses any arm the receipt schema does not list, after the paid-phase and pin checks and
+  before anything is created. PR 2 removes the guard for each arm schema 4 lists (§2).
 - `runner.py run` gains `--runtime NAME=PYTHON,HOOKS_DIR` (repeatable), so the image can name the `mk05`
   interpreter; there is no command part, it selects interpreters for production arms only, and a paid phase still
   checks each arm's pin.
 - **The 0.5 CI job (P2):** a dedicated job, on Python 3.11 with the full history checked out, installs `641a508`
-  into a venv from the committed 0.5 requirements file and CPU torch file, and runs an exact smoke
-  test: the interpreter reports `0.5.0rc1`, `memkernel_05`'s pin check passes, and one stub chain runs with
-  `memkernel_05` and the stand-in side by side. The venv and the embedding model are cached between runs, and the job
-  logs its peak disk use. The default test job is unchanged.
+  into a venv from the committed 0.5 requirements file and CPU torch file with `install_runtime_mk05.sh`, and runs an
+  exact smoke test, with no receipts: the install's hash checks, the interpreter reports `0.5.0rc1`,
+  `memkernel_05`'s pin check passes, 0.5's MCP server started as the runner starts it (`-I -m memkernel.mcp.server`)
+  completes an MCP `initialize`, and 0.5's `session-start.py` runs with `-I` from the runtime's hooks folder on an
+  empty store. The venv and the embedding model are cached between runs, and the job logs its peak disk use. The
+  default test job is unchanged. (The stub chain with `memkernel_05` and the stand-in side by side is PR 2's, §2.)
 
 ### 2. Hook telemetry, schema 4, tokens and repetition (FR-004, FR-005; PR 2)
 
@@ -182,6 +186,10 @@ settings; any change to the published runs' receipts or reports.
 
   Tests validate every committed receipts file at its version, and regenerate the published 0.5 and lc-correct
   reports and the lc-correct calibration's `calibrated.json` byte for byte.
+- **The new arms in schema 4.** Schema 4 lists the new arms, and PR 1's schema guard is removed for each arm it lists.
+  PR 2 also decides, and tests, how the test-only stand-in's receipts validate without any real run accepting them.
+- **The stub chain side by side (moved from PR 1):** one stub chain with `memkernel_05` and the stand-in, each on its
+  own runtime with its real hooks, in the 0.5 CI job, its receipts valid under schema 4.
 - **Tokens:** a post-run script, `count_tokens.py`, counts the saved SessionStart blocks with the Messages API's
   `count_tokens` endpoint for the run's model, over plain HTTPS (no new dependency). It needs the API key, so it runs
   only with the owner's go; tests use a fake transport.
@@ -208,6 +216,10 @@ settings; any change to the published runs' receipts or reports.
   - `reference`: the brief the informed reference receives;
   - `exclusion`: the group's rule, `non_checkpoint_fact` (with the fact's pattern) or `seed_record_gone` (with the
     seeded record's key).
+- **The test schedule (moved from PR 1).** A second internal keyword parameter of the runner's functions, beside the
+  arms folder, replaces the phase's slot table (below) for one call from the test suite. No CLI command, flag, phase or
+  environment variable sets it. Confinement tests: it appears in no argument parser or `--help`; no environment
+  variable reaches it; and a test schedule naming production arms still gets the pin checks.
 - **Slots.** A run is scheduled as explicit `(arm, variant)` slots, not as arms plus a global variant. The variants
   are `with_effect` (the task as written) and `effect_removed` (its overrides). `runner.py run` takes
   `--slot ARM:VARIANT` (repeatable); the chain id carries the slot (`<task>.<arm>.<variant>.r<n>`), and so does the
@@ -325,7 +337,8 @@ settings; any change to the published runs' receipts or reports.
   a `memkernel` package planted in the workspace does not shadow the runtime's;
   a helper that hangs is killed at the timeout and the roots come back to the harness; on Linux with the grader user,
   the helper runs as the grader.
-- **0.5 CI job:** PR 1's smoke test, then each later PR's two-version tests and PR 4's end-to-end stub run.
+- **0.5 CI job:** PR 1's smoke test (install, version, pin check, MCP `initialize`, session-start hook), PR 2's stub
+  chain side by side, each later PR's two-version tests, and PR 4's end-to-end stub run.
 - **Gates:** ruff, mypy, the fast suite, coverage ≥ 80% (SC-4).
 
 ## Decisions (owner, 2026-12-20)
@@ -338,9 +351,9 @@ settings; any change to the published runs' receipts or reports.
   measured run should preferably share one final image with both pinned runtimes.
 - **P4 Test chains under `tests/fixtures/lc-rot/`.**
 - **P5 Four PRs:**
-  1. runtimes, executable and artifact pinning, the test arms, and the 0.5 CI job (US1);
-  2. hook telemetry, schema 4, token tooling and repetition (US2);
-  3. task conditions, variants, seeding, exclusions and qualification (US3);
+  1. runtimes, executable and artifact pinning, the test arms, the schema guard, and the 0.5 CI job (US1);
+  2. hook telemetry, schema 4 with the new arms, token tooling, repetition, and the stub chain side by side (US2);
+  3. task conditions, variants, the test schedule, seeding, exclusions and qualification (US3);
   4. estimate, report and the end-to-end stub run (US4).
 
 ## G1 The pricing method (approved by the owner, 2026-12-20)
