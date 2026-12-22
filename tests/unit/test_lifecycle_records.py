@@ -169,29 +169,48 @@ def _receipt(**overrides: Any) -> dict[str, Any]:
     return base
 
 
+V4_FIELDS: dict[str, Any] = {  # memkernel-0-20 US2: what version 4 adds to a session receipt
+    "test_only": False,
+    "slot": None,
+    "exclusion": None,
+    "seed_intention_sha256": None,
+    "seed_realized_sha256": None,
+    "repetition": None,
+}
+
+
+def _receipt_v4(**overrides: Any) -> dict[str, Any]:
+    """A receipt at the version the runner writes now (4); ``_receipt`` stays a version-3 receipt, as published."""
+    receipt = _receipt(schema_version=4, **V4_FIELDS)
+    receipt.update(overrides)
+    return receipt
+
+
 def test_receipt_schema_accepts_a_valid_receipt_and_rejects_drift() -> None:
-    assert records.validate_receipt(_receipt()) == []
+    assert records.validate_receipt(_receipt_v4()) == []
     assert any(
         "missing started_at" in e
-        for e in records.validate_receipt({k: v for k, v in _receipt().items() if k != "started_at"})
+        for e in records.validate_receipt({k: v for k, v in _receipt_v4().items() if k != "started_at"})
     )
     assert any(
-        "not in" in e for e in records.validate_receipt(_receipt(invalid_reason="timeout"))
+        "not in" in e for e in records.validate_receipt(_receipt_v4(invalid_reason="timeout"))
     )  # timeouts are never invalid
-    assert any("unexpected key" in e for e in records.validate_receipt(_receipt(content="leaked text")))
-    # only schema version 3: older receipts are refused here (the report reads version 2 for calibration only)
-    assert any("not in [3]" in e for e in records.validate_receipt(_receipt(schema_version=2)))
-    assert any("not in [3]" in e for e in records.validate_receipt(_receipt(schema_version=1)))
+    assert any("unexpected key" in e for e in records.validate_receipt(_receipt_v4(content="leaked text")))
+    # only the current version is written: older receipts are refused here (a report reads each at its own version)
+    assert any("not in [4]" in e for e in records.validate_receipt(_receipt_v4(schema_version=3)))
+    assert any("not in [4]" in e for e in records.validate_receipt(_receipt_v4(schema_version=1)))
     assert any(
         "missing api_errors" in e
-        for e in records.validate_receipt({k: v for k, v in _receipt().items() if k != "api_errors"})
+        for e in records.validate_receipt({k: v for k, v in _receipt_v4().items() if k != "api_errors"})
     )
-    assert any("below the minimum 0" in e for e in records.validate_receipt(_receipt(api_errors={"529": -1})))
-    assert any("below the minimum 0" in e for e in records.validate_receipt(_receipt(compaction_tokens_estimate=-1)))
-    assert any("below the minimum 0" in e for e in records.validate_receipt(_receipt(compaction_estimates_missing=-1)))
+    assert any("below the minimum 0" in e for e in records.validate_receipt(_receipt_v4(api_errors={"529": -1})))
+    assert any("below the minimum 0" in e for e in records.validate_receipt(_receipt_v4(compaction_tokens_estimate=-1)))
+    assert any(
+        "below the minimum 0" in e for e in records.validate_receipt(_receipt_v4(compaction_estimates_missing=-1))
+    )
     assert any(
         "missing compaction_tokens_estimate" in e
-        for e in records.validate_receipt({k: v for k, v in _receipt().items() if k != "compaction_tokens_estimate"})
+        for e in records.validate_receipt({k: v for k, v in _receipt_v4().items() if k != "compaction_tokens_estimate"})
     )
 
 
@@ -860,7 +879,7 @@ def test_receipts_carry_the_compaction_estimate_from_the_stream(
 ) -> None:
     stub = load("stub_agent")
     receipts = _stub_run(tmp_path / "runs", monkeypatch, "calibration", ["memkernel"], ("demo-retain", "demo-compact"))
-    assert all(records.validate_receipt(r) == [] and r["schema_version"] == 3 for r in receipts)
+    assert all(records.validate_receipt(r) == [] and r["schema_version"] == 4 for r in receipts)
     by_task = {r["task_id"]: r for r in receipts if r["stage"] == "evaluation"}
     compact = by_task["demo-compact"]
     assert len(compact["stages"]["compactions"]) == 1

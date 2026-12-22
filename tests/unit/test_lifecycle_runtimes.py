@@ -390,18 +390,23 @@ def test_an_arm_whose_runtime_was_not_given_is_refused_before_anything_runs(tmp_
     assert not (tmp_path / "runs").exists()
 
 
-@pytest.mark.parametrize(("arm", "arms_dir"), [(MK05, runner.ARMS_DIR), (STANDIN, STANDIN_ARMS)])
+@pytest.mark.parametrize(("name", "fields"), [("unlisted", {}), ("unlisted_test", {"test_only": True, "runtime": "t"})])
 def test_an_arm_the_receipt_schema_does_not_list_is_refused_before_anything_is_created(
-    tmp_path: Path, arm: str, arms_dir: Path
+    tmp_path: Path, name: str, fields: dict[str, Any]
 ) -> None:
-    """Schema 3 names neither new arm, so neither could write a valid receipt; US2's schema 4 lifts this."""
-    runtimes = {
-        "mk05": runner.Runtime("mk05", sys.executable, tmp_path / "hooks"),
-        "standin": runner.Runtime("standin", sys.executable, REPO_ROOT / "templates" / "hooks"),
-    }
-    with pytest.raises(SystemExit, match=f"{arm}: not in the receipt schema"):
-        runner.run(_cfg(tmp_path, runtimes=runtimes), ["demo-retain"], [arm], runs=1, arms_dir=arms_dir)
+    """Such an arm could run but never write a valid receipt: a production arm must be in schema 4's arm list, a
+    test-only arm in its testArms."""
+    arms = _arm_config(tmp_path, name, **fields)
+    runtimes = {"t": runner.Runtime("t", sys.executable, REPO_ROOT / "templates" / "hooks")}
+    with pytest.raises(SystemExit, match=f"{name}: not in the receipt schema"):
+        runner.run(_cfg(tmp_path, runtimes=runtimes), ["demo-retain"], [name], runs=1, arms_dir=arms)
     assert not (tmp_path / "runs").exists()
+
+
+def test_schema_4_lists_the_new_arms_so_the_guard_lets_them_through() -> None:
+    schema = load("records").load_schema()
+    assert {MK05, "memkernel_fixed", "informed_rot"} <= set(schema["properties"]["arm"]["enum"])
+    assert schema["testArms"] == [STANDIN] and STANDIN not in schema["properties"]["arm"]["enum"]
 
 
 @pytest.mark.parametrize(

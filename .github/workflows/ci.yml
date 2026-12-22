@@ -99,7 +99,8 @@ jobs:
 
   lifecycle-05:
     # memkernel-0-20 P2: the exact 0.5 runtime (641a508), installed from the committed, hashed files: its version, its
-    # pin check, its MCP server's initialize and its session-start hook. The default test job is unchanged.
+    # pin check, its MCP server's initialize, its session-start hook, and one stub chain beside the test-only stand-in
+    # with schema-4 receipts (US2). The default test job is unchanged.
     name: Lifecycle 0.5 runtime
     runs-on: ubuntu-latest
     steps:

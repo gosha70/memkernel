@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """The exact 0.5 runtime (specs/memkernel-0-20-context-rescue-evidence P2, US1): installed from the committed files by
 eval/lifecycle-suite/install_runtime_mk05.sh, it reports 0.5.0rc1, passes memkernel_05's pin check, completes an MCP
-initialize with its server started as the runner starts it, and runs its session-start hook on an empty store. No
-receipts: the stub chain beside the test-only stand-in comes with schema 4 (US2), since schema 3 names neither arm.
+initialize with its server started as the runner starts it, and runs its session-start hook on an empty store (US1).
+With receipt schema 4 (US2), one stub chain runs it beside the test-only stand-in, each on its own runtime with its
+real hooks.
 
 Runs where the runtime is installed: the 0.5 CI job sets ``MK05_RUNTIME`` to its root. Elsewhere it is skipped.
 """
@@ -13,6 +14,8 @@ from __future__ import annotations
 import json
 import os
 import queue
+import shlex
+import shutil
 import subprocess
 import sys
 import threading
@@ -21,7 +24,7 @@ from typing import Any
 
 import pytest
 
-from tests.unit._lifecycle_suite import SUITE_DIR, load
+from tests.unit._lifecycle_suite import REPO_ROOT, SUITE_DIR, load
 
 MK05_ROOT = os.environ.get("MK05_RUNTIME")
 pytestmark = [
@@ -31,7 +34,7 @@ pytestmark = [
 
 runner = load("runner")
 
-MK05 = "memkernel_05"
+MK05, STANDIN = "memkernel_05", "memkernel_fixed_standin"
 HEADING_0_5 = "## Recovered from MemKernel (session start)"  # 641a508's src/memkernel/lifecycle.py
 TIMEOUT_S = 300.0  # the first start loads the embedding model
 
@@ -157,3 +160,49 @@ def test_the_0_5_session_start_hook_runs_isolated_from_its_hooks_folder_on_an_em
     )
     assert completed.returncode == 0, completed.stderr[-2000:]
     assert completed.stdout.startswith(HEADING_0_5), completed.stdout[:500]
+
+
+def test_one_stub_chain_runs_memkernel_05_and_the_stand_in_side_by_side(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """US2: each arm on its own runtime with its real hooks; the receipts are valid schema-4 receipts, SessionStart
+    comes from the stream and the compaction hooks from the ledger, and only the stand-in's are test-only."""
+    arms = tmp_path / "arms"
+    shutil.copytree(SUITE_DIR / "arms" / MK05, arms / MK05)
+    shutil.copytree(REPO_ROOT / "tests" / "fixtures" / "lc-rot" / "arms" / STANDIN, arms / STANDIN)
+    mk05 = _mk05()
+    standin = runner.Runtime(name="standin", python=sys.executable, hooks_dir=REPO_ROOT / "templates" / "hooks")
+    (tmp_path / "runs").mkdir()
+    cfg = runner.RunConfig(
+        run_root=tmp_path / "runs",
+        run_id="smoke",
+        phase="demo",
+        model="stub",
+        code_sha="smoke",
+        preregistration_sha256=None,
+        agent_cmd=(sys.executable, str(SUITE_DIR / "stub_agent.py")),
+        memkernel_cmd="stub-memkernel",
+        memkernel_python=sys.executable,
+        tasks_root=SUITE_DIR / "fixtures" / "demo-tasks",
+        oracles_root=SUITE_DIR / "fixtures" / "demo-oracles",
+        timeout_s=600.0,
+        runtimes={"mk05": mk05, "standin": standin},
+    )
+    monkeypatch.setattr(runner, "_inside_checkout", lambda path: False)
+    path = runner.run(cfg, ["demo-compact"], [MK05, STANDIN], runs=1, arms_dir=arms)
+    receipts = {r["arm"]: r for r in map(json.loads, path.read_text(encoding="utf-8").splitlines())}
+    assert set(receipts) == {MK05, STANDIN}
+    for arm, receipt in receipts.items():
+        assert receipt["schema_version"] == 4 and load("records").validate_receipt(receipt) == [], arm
+        assert receipt["valid"], (arm, receipt["invalid_reason"])
+        hooks = [(h["event"], h["from"], h["exit_status"]) for h in receipt["hooks"]]
+        assert hooks == [("SessionStart", "stream", 0), ("PreCompact", "ledger", 0), ("PostCompact", "ledger", 0)], arm
+        start = receipt["hooks"][0]
+        assert start["source"] == "startup" and start["tokens"] is None and start["duration_ms"] is not None, arm
+    assert receipts[STANDIN]["test_only"] and receipts[STANDIN]["repetition"] is not None
+    assert not receipts[MK05]["test_only"] and receipts[MK05]["repetition"] is None  # 0.5 has no recall log
+    for arm, python in ((MK05, mk05.python), (STANDIN, standin.python)):
+        settings = next((path.parent / f"demo-compact.{arm}.r0").rglob("settings.json"))
+        for event, groups in json.loads(settings.read_text(encoding="utf-8"))["hooks"].items():
+            command = shlex.split(groups[0]["hooks"][0]["command"])
+            assert command[-3:-1] == [python, "-I"], (arm, event)
