@@ -41,12 +41,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import corrections
+import repetition
 from checker_support import CHECK_EXPECTED_FILE, grader_ids, kill_user_processes
 from diagnostics import WIKI_DIR, read_paths, session_diagnostics
 from records import (
     CONNECTED_STATUSES,
     SCHEMA_VERSION,
     StreamSummary,
+    listed_test_arms,
     load_schema,
     render_transcript,
     sha256_bytes,
@@ -112,6 +114,11 @@ RESERVED_ENV_KEYS = (
     "HF_HUB_OFFLINE",
 )
 PIN_SOURCE_KEYS = {"wheel": ("sha256",), "source_archive": ("commit", "archive_sha256", "lock_sha256")}
+# Hook telemetry and repetition (memkernel-0-20 FR-004, FR-005).
+HOOK_BLOCKS_DIR = "hook-blocks"  # under the run directory: each SessionStart block's text, named by its sha256
+TOKENS_NOT_APPLICABLE = "not applicable"  # a hook whose output never reaches the model (D10 (d))
+RUN_IDS_FILE = "run-ids.jsonl"  # in the chain's folder: each opaque MEMKERNEL_RUN_ID and the session it names
+RECALL_LOG_COPY = "recall.jsonl"  # in the session's folder: the chain's recall log as it stood after the session
 CORRECT_GROUP = "lc-correct"
 CORRECT_CALIBRATION_ARMS = ("bare", "informed")  # FR-003: the only arms an lc-correct calibration runs and grades
 CORRECTION_BRIEF_TOKEN = "{correction_brief}"
@@ -531,11 +538,19 @@ def _memkernel_env(
 
 
 def _write_wiring(
-    arm: Arm, dirs: SessionDirs, chain_id: str, cfg: RunConfig, ledger: Path, brief: str | None = None
+    arm: Arm,
+    dirs: SessionDirs,
+    chain_id: str,
+    cfg: RunConfig,
+    ledger: Path,
+    brief: str | None = None,
+    run_id: str | None = None,
 ) -> list[str]:
     args: list[str] = []
     if arm.mcp:
         server_env = _memkernel_env(dirs, chain_id, cfg, arm.wiki_governed, arm.env)
+        if run_id is not None:  # FR-005: the server's recall-log lines name their session, opaquely
+            server_env["MEMKERNEL_RUN_ID"] = run_id
         mcp = {"mcpServers": {"memkernel": {**_mcp_server(arm, cfg), "env": server_env}}}
         mcp_path = dirs.root / "mcp.json"
         mcp_path.write_text(json.dumps(mcp, indent=2), encoding="utf-8")
@@ -822,6 +837,83 @@ def _read_ledger(ledger: Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in ledger.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
+def _recall_log_on(arm: Arm) -> bool:
+    return dict(arm.env).get("MEMKERNEL_RECALL_LOG") == "1"
+
+
+def _ms_between(start: str, end: str) -> int | None:
+    from datetime import datetime
+
+    try:
+        delta = datetime.fromisoformat(end) - datetime.fromisoformat(start)
+    except ValueError:
+        return None
+    return max(0, int(delta.total_seconds() * 1000))
+
+
+def _save_block(text: str, cfg: RunConfig) -> str:
+    """Keep a SessionStart block's text beside the receipts, for count_tokens.py; return its sha256 (its name)."""
+    digest = sha256_text(text)
+    area = cfg.run_root / cfg.run_id / HOOK_BLOCKS_DIR
+    area.mkdir(mode=0o700, exist_ok=True)
+    path = area / f"{digest}.txt"
+    if not path.exists():
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with open(fd, "w", encoding="utf-8") as sink:
+            sink.write(text)
+    return digest
+
+
+def hook_entries(ledger: list[dict[str, Any]], lines: list[dict[str, Any]], cfg: RunConfig) -> list[dict[str, Any]]:
+    """The receipt's ``hooks`` (memkernel-0-20 FR-004): SessionStart from the session's stream, with the harness's
+    timestamps of ``hook_started`` and ``hook_response`` and the block it printed (kept for token counting); every
+    other hook from the ledger, the agent's own report, whose output never reaches the model. If the stream shows no
+    SessionStart at all, the ledger's SessionStart entries stay, so a run is never left without them."""
+    entries: list[dict[str, Any]] = []
+    started: dict[str, str] = {}
+    for line in lines:
+        event = line.get("event") or {}
+        if event.get("type") != "system" or event.get("hook_event") != "SessionStart":
+            continue
+        if event.get("subtype") == "hook_started":
+            started[str(event.get("hook_id"))] = line["ts"]
+        elif event.get("subtype") == "hook_response":
+            stdout = str(event.get("stdout") or "")
+            begin = started.get(str(event.get("hook_id")))
+            code = event.get("exit_code")
+            entries.append(
+                {
+                    "event": "SessionStart",
+                    "exit_status": code if isinstance(code, int) and not isinstance(code, bool) else -1,
+                    "ts": line["ts"],
+                    "duration_ms": _ms_between(begin, line["ts"]) if begin else None,
+                    "stdout_chars": len(stdout),
+                    "from": "stream",
+                    "source": str(event.get("hook_name", "")).partition(":")[2] or None,
+                    "block_sha256": _save_block(stdout, cfg) if stdout else None,
+                    "tokens": None,
+                }
+            )
+    streamed = bool(entries)
+    for entry in ledger:
+        if entry["event"] == "SessionStart" and streamed:
+            continue
+        entries.append(
+            {
+                "event": entry["event"],
+                "exit_status": entry["exit_status"],
+                "ts": entry["ts"],
+                "duration_ms": entry.get("duration_ms"),
+                "stdout_chars": int(entry.get("stdout_chars", 0)),
+                "from": "ledger",
+                "source": None,
+                "block_sha256": None,
+                "tokens": TOKENS_NOT_APPLICABLE,
+            }
+        )
+    return sorted(entries, key=lambda entry: entry["ts"])
+
+
 @dataclass
 class SessionOutcome:
     receipt: dict[str, Any]
@@ -853,6 +945,9 @@ def run_session(
     timed_out = False
     exposure_at = evaluation_at = None
     hooks: list[dict[str, Any]] = []
+    stream_lines: list[dict[str, Any]] = []  # the harness's copy of the session's stream, never the agent's file
+    session_uuid: str | None = None
+    run_id = secrets.token_hex(16) if _recall_log_on(arm) else None  # FR-005: opaque; the mapping stays the chain's
     try:
         dirs = prepare_session(task, arm, position, chain_dir, state)
     except OSError:
@@ -891,11 +986,14 @@ def run_session(
                 invalid = "correction_failed"
         ledger = _ledger_path(dirs, cfg)  # outside the session folder; it joins the chain's copy afterwards
         if invalid is None:
-            wiring = _write_wiring(arm, dirs, chain_id, cfg, ledger, task.brief_for(position))
+            if run_id is not None:
+                with (chain_dir / RUN_IDS_FILE).open("a", encoding="utf-8") as mapping:
+                    mapping.write(json.dumps({"run_id": run_id, "position": position}) + "\n")
+            wiring = _write_wiring(arm, dirs, chain_id, cfg, ledger, task.brief_for(position), run_id)
             if cfg.agent_uid is not None:  # the session's files are the agent's while it runs, and only then
                 _own(dirs.root, cfg.agent_uid, cfg.agent_gid if cfg.agent_gid is not None else cfg.agent_uid, 0o700)
             env = _session_env(arm, dirs, chain_id, cfg)
-            session_uuid = str(uuid.uuid4())
+            session_uuid = str(uuid.uuid4())  # also how the hooks' recall-log lines name this session
             raw = dirs.root / STREAM_FILE
             for index, step in enumerate(session.steps):
                 if step.stage == "exposure":
@@ -921,6 +1019,7 @@ def run_session(
                     *wiring,
                 ]
                 result = _run_step(cmd, dirs.workspace, env, cfg.timeout_s, raw)
+                stream_lines.extend(result.lines)
                 summarise(result.lines, into=summary)
                 if result.spawn_failed or (index == 0 and not summary.init_seen):
                     invalid = "session_not_started"
@@ -934,7 +1033,7 @@ def run_session(
                 if result.timed_out:
                     timed_out = True
                     break
-            hooks = _read_ledger(ledger)
+            hooks = hook_entries(_read_ledger(ledger), stream_lines, cfg)
     finally:  # whatever the session did, its processes end and what is left of its files returns to the chain
         # No agent process (a detached child, a daemon) outlives its session; one that does voids the session,
         # whatever else went wrong in it: a survivor is the harness's failure and the most serious one.
@@ -959,6 +1058,15 @@ def run_session(
     )
     if invalid is None and task.group == "lc-compact" and evaluation_at is not None and not compacted:
         invalid = "no_compaction_before_evaluation"
+
+    counts = None
+    if run_id is not None and home.store is not None and invalid is None:
+        project = f"lc_{sha256_text(chain_id + '/' + home.namespace)[:16]}"
+        log = home.store.with_name(f"{home.store.name}.state") / "recall-log" / project / RECALL_LOG_COPY
+        copy = home.root / RECALL_LOG_COPY
+        if log.is_file():
+            shutil.copyfile(log, copy)
+        counts = repetition.count(repetition.read_log(copy), session_uuid or "", run_id, summary.compactions)
 
     stage = "exposure" if position == 0 else ("evaluation" if position == len(task.sessions) - 1 else "intermediate")
     if len(task.sessions) == 1:
@@ -999,6 +1107,12 @@ def run_session(
         "other_reason": None,  # lc-correct only, for other: no_line, unreadable or wrong_value
         "correction": correction,  # lc-correct only: what the arm's correction event did (FR-002)
         "gate": None,  # the governed arms' evaluation session: the end state against the gate's records (FR-004)
+        "test_only": arm.test_only,  # memkernel-0-20 US2: a test arm's receipt validates only as a demo receipt
+        "slot": None,  # the rot groups' (arm, variant) slot (US3)
+        "exclusion": None,  # the rot groups' exclusion rule's result (US3)
+        "seed_intention_sha256": None,  # the rot groups' seed manifests (US3)
+        "seed_realized_sha256": None,
+        "repetition": counts,  # FR-005: for an arm with the recall log on
         "hashes": {
             "prompt": sha256_text("\n".join(prompts)),
             "response": sha256_text(summary.response),
@@ -1479,10 +1593,11 @@ def run(
             runtime = _runtime(arm, cfg)
             if runtime is not None:
                 check_runtime_pin(arm, runtime)
-    # memkernel-0-20 US1: an arm the receipt schema does not list could run but never write a valid receipt. Refuse it
-    # before anything is created; US2 removes this guard for each arm schema 4 lists.
-    listed = set(load_schema()["properties"]["arm"]["enum"])
-    if unlisted := [arm.name for arm in arms if arm.name not in listed]:
+    # memkernel-0-20: an arm the receipt schema does not list could run but never write a valid receipt. Refuse it
+    # before anything is created. Schema 4 lists the new production arms, and its testArms the test-only ones.
+    schema = load_schema()
+    production, tests = set(schema["properties"]["arm"]["enum"]), set(listed_test_arms(schema))
+    if unlisted := [arm.name for arm in arms if arm.name not in (tests if arm.test_only else production)]:
         raise SystemExit(f"{', '.join(unlisted)}: not in the receipt schema, so no receipt of it could be written")
     out.mkdir(parents=True, exist_ok=True)
     if cfg.agent_uid is not None:  # the agent may pass through to its session, never list the run (chain names)

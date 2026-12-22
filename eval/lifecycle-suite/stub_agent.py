@@ -19,6 +19,7 @@ import json
 import os
 import subprocess
 import sys
+import uuid
 from pathlib import Path
 
 COMPACT_PRE_TOKENS = 1000  # the stub compaction call's input, reported only in compact_boundary
@@ -66,20 +67,44 @@ def _emit(event: dict[str, object]) -> None:
     print(json.dumps(event), flush=True)
 
 
-def _run_hooks(settings: str | None, event: str) -> None:
+def _run_hooks(settings: str | None, event: str, source: str | None = None) -> None:
+    """Run ``event``'s hooks from the --settings file. SessionStart, as the real CLI does, gets its ``source`` and is
+    reported in the stream as ``hook_started`` and ``hook_response`` with the hook's stdout (memkernel-0-20 FR-004)."""
     if not settings:
         return
     hooks = json.loads(Path(settings).read_text(encoding="utf-8")).get("hooks", {})
+    payload: dict[str, object] = {"hook_event_name": event}
+    if source is not None:
+        payload["source"] = source
+    name = f"{event}:{source}" if source is not None else event
     for group in hooks.get(event, []):
         for hook in group.get("hooks", []):
-            subprocess.run(
+            hook_id = str(uuid.uuid4())
+            if event == "SessionStart":
+                _emit({"type": "system", "subtype": "hook_started", "hook_id": hook_id, "hook_name": name,
+                       "hook_event": event})  # fmt: skip
+            done = subprocess.run(
                 hook["command"],
                 shell=True,
-                input=json.dumps({"hook_event_name": event}),
+                input=json.dumps(payload),
                 text=True,
                 capture_output=True,
                 check=False,
             )
+            if event == "SessionStart":
+                _emit(
+                    {
+                        "type": "system",
+                        "subtype": "hook_response",
+                        "hook_id": hook_id,
+                        "hook_name": name,
+                        "hook_event": event,
+                        "stdout": done.stdout,
+                        "stderr": done.stderr,
+                        "exit_code": done.returncode,
+                        "outcome": "success" if done.returncode == 0 else "error",
+                    }
+                )
 
 
 def main(argv: list[str]) -> int:
@@ -91,7 +116,7 @@ def main(argv: list[str]) -> int:
         config = json.loads(Path(str(_flag(argv, "--mcp-config"))).read_text(encoding="utf-8"))
         servers = [{"name": name, "status": "connected"} for name in config.get("mcpServers", {})]
     if "--session-id" in argv:
-        _run_hooks(settings, "SessionStart")
+        _run_hooks(settings, "SessionStart", source="startup")
     _emit({"type": "system", "subtype": "init", "session_id": session_id, "mcp_servers": servers})
     usage = {"input_tokens": 10, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 5}
     if prompt == "/compact":

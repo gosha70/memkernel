@@ -17,11 +17,17 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-SCHEMA_PATH = Path(__file__).with_name("receipt.schema.json")
+SCHEMA_PATH = Path(__file__).with_name("receipt.schema.json")  # the current version, SCHEMA_VERSION
+# Older versions, frozen as files that never change (memkernel-0-20 US2): the reader's acceptance matrix.
+SCHEMA_PATHS = {
+    2: Path(__file__).with_name("receipt.schema.v2.json"),  # calibration only, the 0.5 groups
+    3: Path(__file__).with_name("receipt.schema.v3.json"),  # any phase, the 0.5 groups and lc-correct
+    4: SCHEMA_PATH,  # any phase, every group; required for the rot groups
+}
 # The API refused the run's key: a failure of the environment at any step, never of the arm (FR-015a (c)).
 AUTHENTICATION_STATUSES = (401, 403)
 AUTHENTICATION_ERROR = "authentication_failed"
-SCHEMA_VERSION = 3  # 3: api_errors (FR-018, amended 2026-10-24); only 3 is accepted, see validate_receipt
+SCHEMA_VERSION = 4  # 3: api_errors (FR-018, amended 2026-10-24); 4: hook telemetry and the rot fields (memkernel-0-20)
 # Committed calibration receipts predate api_errors: the report reads them in its calibration section only.
 CALIBRATION_ONLY_SCHEMA_VERSION = 2
 API_FAILURE_SUBTYPE = "success"  # the result subtype the CLI gives a turn the API failed
@@ -188,9 +194,14 @@ def render_transcript(prompts: list[str], summary: StreamSummary) -> str:
     return "\n".join(lines)
 
 
-def load_schema() -> dict[str, Any]:
-    loaded: dict[str, Any] = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+def load_schema(version: int = SCHEMA_VERSION) -> dict[str, Any]:
+    loaded: dict[str, Any] = json.loads(SCHEMA_PATHS[version].read_text(encoding="utf-8"))
     return loaded
+
+
+def listed_test_arms(schema: dict[str, Any] | None = None) -> list[str]:
+    """The test-only arms schema 4 names: their receipts validate only as test-only demo receipts."""
+    return list((schema or load_schema())["testArms"])
 
 
 _TYPES: dict[str, tuple[type, ...]] = {
@@ -239,33 +250,48 @@ def _validate(value: Any, schema: dict[str, Any], path: str, errors: list[str]) 
             _validate(item, schema["items"], f"{path}[{index}]", errors)
 
 
+def _test_only_rule(schema: dict[str, Any], receipt: dict[str, Any]) -> dict[str, Any]:
+    """Schema 4 as it applies to ``receipt`` (memkernel-0-20 US2): a test-only receipt (``test_only`` true) must name
+    a test arm and be a demo receipt; every other receipt must be ``test_only`` false and name a production arm."""
+    if "testArms" not in schema:
+        return schema
+    applied: dict[str, Any] = json.loads(json.dumps(schema))
+    props = applied["properties"]
+    if receipt.get("test_only") is True:
+        props["arm"] = {"type": "string", "enum": list(schema["testArms"])}
+        props["phase"] = {"type": "string", "enum": ["demo"]}
+    else:
+        props["test_only"] = {"type": "boolean", "enum": [False]}
+    return applied
+
+
 def validate_receipt(receipt: dict[str, Any], schema: dict[str, Any] | None = None) -> list[str]:
-    """Return the schema violations of ``receipt``; an empty list means valid."""
+    """Return the schema violations of ``receipt`` against the current version (or ``schema``); empty means valid."""
     errors: list[str] = []
-    _validate(receipt, schema or load_schema(), "receipt", errors)
+    _validate(receipt, _test_only_rule(schema or load_schema(), receipt), "receipt", errors)
     return errors
 
 
 def calibration_only_schema() -> dict[str, Any]:
-    """The current schema as it stood at CALIBRATION_ONLY_SCHEMA_VERSION: without api_errors, for calibration only."""
-    schema = load_schema()
-    schema["required"] = [key for key in schema["required"] if key != "api_errors"]
-    schema["properties"] = {key: value for key, value in schema["properties"].items() if key != "api_errors"}
-    schema["properties"]["schema_version"] = {"type": "integer", "enum": [CALIBRATION_ONLY_SCHEMA_VERSION]}
-    schema["properties"]["phase"] = {"type": "string", "enum": ["calibration"]}
-    return schema
+    """Version CALIBRATION_ONLY_SCHEMA_VERSION, frozen: version 3 without api_errors, for calibration only."""
+    return load_schema(CALIBRATION_ONLY_SCHEMA_VERSION)
 
 
 def validate_report_receipt(receipt: dict[str, Any]) -> list[str]:
-    """What the report accepts (FR-018): the current version, or the older one with ``phase: calibration`` only."""
-    if receipt.get("schema_version") == CALIBRATION_ONLY_SCHEMA_VERSION:
-        if receipt.get("phase") != "calibration":
-            return [
-                f"receipt: schema_version {CALIBRATION_ONLY_SCHEMA_VERSION} is accepted for calibration only, "
-                f"not phase {receipt.get('phase')!r}"
-            ]
-        return validate_receipt(receipt, calibration_only_schema())
-    return validate_receipt(receipt)
+    """What a report accepts (FR-018; memkernel-0-20 US2): each receipt against the frozen schema of its own version
+    (2: calibration only, the 0.5 groups; 3: the 0.5 groups and lc-correct; 4: every group), and never a test-only
+    receipt, so a test arm's run is never read as evidence."""
+    version = receipt.get("schema_version")
+    if version not in SCHEMA_PATHS:
+        return [f"receipt: schema_version {version!r} is not one of {sorted(SCHEMA_PATHS)}"]
+    if version == CALIBRATION_ONLY_SCHEMA_VERSION and receipt.get("phase") != "calibration":
+        return [
+            f"receipt: schema_version {CALIBRATION_ONLY_SCHEMA_VERSION} is accepted for calibration only, "
+            f"not phase {receipt.get('phase')!r}"
+        ]
+    if receipt.get("test_only") is True:
+        return [f"receipt: {receipt.get('arm')!r} is a test-only arm; no report accepts its receipts"]
+    return validate_receipt(receipt, load_schema(version))
 
 
 def read_receipts(path: Path) -> list[dict[str, Any]]:

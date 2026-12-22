@@ -27,6 +27,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Lifecycle receipts gain hook telemetry and version 4 of their schema** (#170, US2;
+  specs/memkernel-0-20-context-rescue-evidence). SessionStart's time, output size and source now come from the
+  session's stream, with the harness's timestamps, and its block is kept beside the receipts so `count_tokens.py` can
+  count it with the Messages API's token-counting endpoint, with the owner's go. The other hooks get time and size
+  from the hook ledger, and tokens "not applicable": their output never reaches the model. An arm with the recall log
+  on gets an opaque `MEMKERNEL_RUN_ID` per session, and its receipts count the memories shown more than once, before
+  and after a compaction (`repetition.py`). The runner writes schema 4 only; reports read each receipt at its own
+  version, with versions 2 and 3 frozen as files, so the published reports still regenerate byte for byte. Schema 4
+  lists `memkernel_05`, `memkernel_fixed` and `informed_rot`; a test-only arm's receipt validates only as a demo
+  receipt, and no report accepts it. The 0.5 CI job now also runs one stub chain with `memkernel_05` beside the
+  stand-in.
 - **The lifecycle suite runs an arm on its own pinned memkernel runtime** (#170, US1;
   specs/memkernel-0-20-context-rescue-evidence). `runner.py run --runtime NAME=PYTHON,HOOKS_DIR` names a runtime; an
   arm on it runs its MCP server as `python -I -m memkernel.mcp.server` and its hooks with the same interpreter in
