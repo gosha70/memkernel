@@ -404,7 +404,8 @@ def test_the_primary_scoring_uses_valid_pairs_and_an_exclusion_removes_a_pair() 
         _receipt("none", fixed, 0, exclusion=excluded), _receipt("none", base, 0),
     ]  # fmt: skip
     verdicts = rot.chain_verdicts(receipts)
-    assert verdicts == {"chains": 3, "pairs": 3, "ahead": 1, "behind": 1, "tied": 1}  # "none" has no valid pair
+    assert verdicts == {"chains": 3, "pairs": 3, "ahead": 1, "behind": 1, "tied": 1, "pairs_excluded": 2}  # "none" has
+    # no valid pair: its only pair, and won's second, are removed by an exclusion
 
 
 def test_qualify_rot_refuses_an_incomplete_calibration_and_test_arms(tmp_path: Path) -> None:

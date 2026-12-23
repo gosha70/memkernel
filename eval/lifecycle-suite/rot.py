@@ -220,10 +220,11 @@ def slot_results(receipts: list[dict[str, Any]]) -> dict[str, dict[str, list[str
 def chain_verdicts(receipts: list[dict[str, Any]], treatment: str = FIXED, control: str = BASELINE) -> dict[str, Any]:
     """The primary comparison as report.chain_verdicts scores lc-correct (plan §3): over a chain's valid pairs (same
     task and run, both trials scored), the chain is won when the treatment passes more often, lost when less often,
-    tied otherwise. A trial excluded in either arm removes that pair; a chain without a valid pair has no verdict."""
+    tied otherwise. A trial excluded in either arm removes that pair (counted in ``pairs_excluded``); a chain without a
+    valid pair has no verdict."""
     by = _trials(receipts)
     tasks = sorted({task for task, _slot, _run in by})
-    wins = losses = ties = pairs = 0
+    wins = losses = ties = pairs = excluded = 0
     for task in tasks:
         diff = count = 0
         runs = sorted({run for t, _slot, run in by if t == task})
@@ -233,9 +234,18 @@ def chain_verdicts(receipts: list[dict[str, Any]], treatment: str = FIXED, contr
             if a in ("passed", "failed") and b in ("passed", "failed"):
                 diff += (a == "passed") - (b == "passed")
                 count += 1
+            elif "excluded" in (a, b):
+                excluded += 1
         if count:
             pairs += count
             wins += diff > 0
             losses += diff < 0
             ties += diff == 0
-    return {"chains": wins + losses + ties, "pairs": pairs, "ahead": wins, "behind": losses, "tied": ties}
+    return {
+        "chains": wins + losses + ties,
+        "pairs": pairs,
+        "ahead": wins,
+        "behind": losses,
+        "tied": ties,
+        "pairs_excluded": excluded,
+    }

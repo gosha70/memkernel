@@ -133,11 +133,15 @@ the API. The production `memkernel_fixed` arm is not in this build (P1).
   proxy (largest arm mean of the 150 0.5 `lc-compact` chains with compaction, $0.237997 at the 2026-10-26 prices,
   pinned by a test); calibration by complete pilot `(group, condition)` means; absent measured arms by the group's
   largest complete condition mean, else the largest across groups, else refuse; then the allowance and the 30%
-  preflight margin
+  preflight margin. A complete mean is over full-length pilot chains; a condition without one refuses the
+  calibration's estimate and falls back in the measured run's (owner, 2026-12-22)
 - [ ] `report.py`: per-group primary table, exclusions, hook table, repetition table; lc-correct and 0.5 reports
-  unchanged
+  unchanged. A measured rot report takes `model`, `tasks`, `alpha` and `min_qualified_chains` from the
+  preregistration's block (owner, 2026-12-22)
 - [ ] End-to-end stub run of every fixture group with `memkernel_05`, the stand-in, `bare`, `claude_md` and
-  `informed_rot`, each memkernel arm on its own runtime, in the 0.5 CI job (SC-1)
+  `informed_rot`, each memkernel arm on its own runtime, in the 0.5 CI job (SC-1); the test renders the report's rot
+  sections from its receipts through the rendering function, since the CLI refuses test-only receipts (owner,
+  2026-12-22)
 - [ ] Ruff, mypy, the fast suite and coverage ≥ 80% (SC-4); the README's lifecycle-suite section and CHANGELOG
 
 ## Decided gates

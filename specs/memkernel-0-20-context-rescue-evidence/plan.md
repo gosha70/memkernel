@@ -303,15 +303,24 @@ settings; any change to the published runs' receipts or reports.
 
 ### 4. Estimate, report and the end-to-end stub run (FR-008, SC-1, SC-5; PR 4)
 
-- **`estimate.py` implements G1's approved method** (below), with its refusals.
+- **`estimate.py` implements G1's approved method** (below), with its refusals. A complete pilot `(group, condition)`
+  mean is the mean over that condition's full-length pilot chains (every session recorded); a chain cut short by an
+  invalid session or a seed failure is left out. A condition with no full-length chain has no usable mean: the
+  calibration's estimate then refuses, and the measured run's falls back as for an arm the pilot did not run (owner,
+  2026-12-22).
 - `report.py` gains, for the rot groups: the per-group primary table (`memkernel_fixed` against `memkernel_05`, chain
   verdicts over valid pairs as above, sign test, Holm across the groups measured), the exclusions, the hook table (per arm, group and event: median and total
   time, characters, and SessionStart tokens when counted, "not applicable" for the other hooks) and the repetition
-  table. The lc-correct and 0.5 reports are unchanged.
+  table. The lc-correct and 0.5 reports are unchanged. A measured rot run's report requires `--preregistration` and
+  takes `model`, `tasks`, `alpha` and `min_qualified_chains` (D5) from its block, as lc-correct's does; a group is
+  measured when it has at least that many preregistered chains, and `lc-rot-resume` is always descriptive (owner,
+  2026-12-22).
 - **The end-to-end stub run (SC-1):** every fixture group with `memkernel_05`, the stand-in, `bare`, `claude_md` and
   `informed_rot`, each memkernel arm on its own runtime, scheduled through the internal test schedule (the
   measured slots with the stand-in in `memkernel_fixed`'s place, plus the calibration slots), in the 0.5 CI job;
-  receipts carry the schema 4 fields; the report renders from them.
+  receipts carry the schema 4 fields; the report renders from them. The report's CLI still refuses test-only
+  receipts (PR 2's rule): the test calls the report's rendering function on the stub receipts, with the stand-in named
+  as the treatment through an internal test-only keyword, as `test_schedule` is (owner, 2026-12-22).
 
 ## Test strategy
 

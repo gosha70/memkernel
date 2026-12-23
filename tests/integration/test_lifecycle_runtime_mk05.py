@@ -4,7 +4,7 @@
 eval/lifecycle-suite/install_runtime_mk05.sh, it reports 0.5.0rc1, passes memkernel_05's pin check, completes an MCP
 initialize with its server started as the runner starts it, and runs its session-start hook on an empty store (US1).
 With receipt schema 4 (US2), one stub chain runs it beside the test-only stand-in, each on its own runtime with its
-real hooks.
+real hooks; and (US4) a stub run of every context-rot fixture group runs both, with bare, claude_md and informed_rot.
 
 Runs where the runtime is installed: the 0.5 CI job sets ``MK05_RUNTIME`` to its root. Elsewhere it is skipped.
 """
@@ -269,3 +269,75 @@ def test_memkernel_05_seeds_a_distractor_page_without_governance_and_no_old_rule
         old = [p for p in workspace.rglob("*") if p.is_file() and "rounded half up" in p.read_text(errors="replace")]
         assert old == [], variant
         assert realized["deleted"] == (["source"] if variant == "effect_removed" else [])
+
+
+def test_every_fixture_group_runs_end_to_end_with_both_memkernel_runtimes_and_the_report_renders(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SC-1 (US4): a stub run of every fixture group with memkernel_05 and the test-only stand-in, each on its own
+    runtime with its real hooks, beside bare, claude_md and informed_rot, scheduled through the internal test schedule:
+    the measured slots with the stand-in in memkernel_fixed's place, plus the calibration slots. Every receipt is a
+    valid schema 4 receipt, the phase is complete, and the report's rot sections render from the receipts (the
+    report's CLI refuses test-only receipts, so the test calls the rendering function, naming the stand-in)."""
+    rot, records, report = load("rot"), load("records"), load("report")
+    tasks_root = REPO_ROOT / "tests" / "fixtures" / "lc-rot" / "tasks"
+    arms = tmp_path / "arms"
+    shutil.copytree(SUITE_DIR / "arms", arms)
+    shutil.copytree(REPO_ROOT / "tests" / "fixtures" / "lc-rot" / "arms" / STANDIN, arms / STANDIN)
+    runtimes = {
+        "mk05": _mk05(),
+        "standin": runner.Runtime(name="standin", python=sys.executable, hooks_dir=REPO_ROOT / "templates" / "hooks"),
+    }
+    monkeypatch.setattr(runner, "_inside_checkout", lambda path: False)
+    we, er = rot.WITH_EFFECT, rot.EFFECT_REMOVED
+    measured = [(STANDIN, we), (MK05, we), ("bare", we), ("claude_md", we)]
+    schedule = {
+        rot.MEASURED_KIND: [*measured, (rot.INFORMED, we), (MK05, er)],
+        rot.RESUME_KIND: [*measured, (rot.INFORMED, we)],
+    }
+    tasks = {p.name: runner.load_task(p).group for p in sorted(tasks_root.iterdir())}
+    assert set(tasks.values()) == set(rot.GROUPS)  # every group
+    receipts: list[dict[str, Any]] = []
+    for kind in (rot.MEASURED_KIND, rot.RESUME_KIND):  # a run's slots must suit every task in it
+        run_root = tmp_path / kind
+        run_root.mkdir()
+        cfg = runner.RunConfig(
+            run_root=run_root,
+            run_id="e2e",
+            phase="demo",
+            model="stub",
+            code_sha="e2e",
+            preregistration_sha256=None,
+            agent_cmd=(sys.executable, str(SUITE_DIR / "stub_agent.py")),
+            memkernel_cmd="stub-memkernel",
+            memkernel_python=sys.executable,
+            tasks_root=tasks_root,
+            oracles_root=tasks_root,
+            timeout_s=600.0,
+            runtimes=runtimes,
+        )
+        ids = [task for task, group in tasks.items() if rot.kind(group) == kind]
+        path = runner.run(cfg, ids, [], 1, arms_dir=arms, slots=schedule[kind], test_schedule=schedule)
+        receipts += [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    assert all(r["schema_version"] == 4 and records.validate_receipt(r) == [] for r in receipts)
+    assert all(r["valid"] for r in receipts), [(r["chain_id"], r["invalid_reason"]) for r in receipts if not r["valid"]]
+    slots = [(task, rot.slot_name(*slot)) for task, group in tasks.items() for slot in schedule[rot.kind(group)]]
+    assert rot.completeness(receipts, slots, 1) == []
+    for r in receipts:
+        if r["arm"] in (MK05, STANDIN):  # each on its own runtime, with its own hooks
+            assert r["hooks"] and all(h["exit_status"] == 0 for h in r["hooks"]), r["chain_id"]
+            assert any(h["event"] == "SessionStart" and h["from"] == "stream" for h in r["hooks"]), r["chain_id"]
+            seeded = bool(runner.load_task(tasks_root / r["task_id"]).rot.get("seed", {}).get("records"))
+            assert (r["seed_realized_sha256"] is not None) is seeded, r["chain_id"]
+        assert r["test_only"] is (r["arm"] == STANDIN)
+        assert (r["repetition"] is not None) is (r["arm"] == STANDIN)  # the stand-in alone has the recall log on
+        assert r["exclusion"] is not None and r["slot"] is not None
+    lines = report.rot_sections(receipts, {"alpha": 0.05, "min_qualified_chains": 1, "tasks": list(tasks)},
+                                treatment=STANDIN)  # fmt: skip
+    for group in rot.GROUPS:
+        assert f"## {group}" in lines and lines[lines.index(f"## {group}") + 2] != "Not run.", group
+        assert any(line.startswith(f"| {group} | ") for line in lines[: lines.index("## Exclusions")]), group
+    hooks = lines[lines.index("## Hooks") : lines.index("## Repetition")]
+    assert any(f"| {STANDIN} | " in line for line in hooks) and any(f"| {MK05} | " in line for line in hooks)
+    repetition = lines[lines.index("## Repetition") : lines.index("## Disclosures")]
+    assert any(line.startswith(f"| {STANDIN} | ") for line in repetition)

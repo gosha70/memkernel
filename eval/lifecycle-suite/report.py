@@ -4,6 +4,8 @@
 """Derive the lifecycle report from committed receipts alone (FR-015a, FR-017, FR-018).
 
     report.py --receipts results/<run>/receipts.jsonl [--receipts ...] --params report-params.json > report.md
+    report.py ... --preregistration FILE [--hook-tokens results/<run>/hook-tokens.jsonl]   a measured run; for the
+        context-rot groups, the SessionStart blocks' counted tokens (count_tokens.py) go in the hook table
 
 Trial = one chain (task, arm, run). A trial is valid when every session in it
 is valid and it reached its evaluation session; its outcome is the evaluation
@@ -28,7 +30,15 @@ from pathlib import Path
 from typing import Any
 
 import rot
-from estimate import CORRECT_GROUP, NEGATIVE_CONTROL, check_correct_analysis, load_parameters
+from estimate import (
+    CORRECT_GROUP,
+    NEGATIVE_CONTROL,
+    check_correct_analysis,
+    load_parameters,
+    load_rot_parameters,
+    preregistered_tasks,
+    rot_group,
+)
 from records import (
     AUTHENTICATION_ERROR,
     AUTHENTICATION_STATUSES,
@@ -71,6 +81,10 @@ PREREGISTERED = (
 # What an lc-correct analysis takes from its own preregistration's block (memkernel-0-16 FR-006, D2; #168 step 6): the
 # treatments, each against the negative control in one Holm family, and the arms reported beside them, outside it
 CORRECT_PREREGISTERED = ("model", "arms", "primary_treatments", "descriptive_arms", "alpha")
+# What a context-rot measured run's analysis takes from its preregistration's block (memkernel-0-20 plan §4; owner,
+# 2026-12-22): the chains, the runs, alpha, and D5's minimum of qualified chains for a group to be measured
+ROT_PREREGISTERED = ("model", "tasks", "runs_per_slot_per_task", "alpha", "min_qualified_chains")
+NOT_APPLICABLE = "not applicable"  # a hook other than SessionStart: its output never reaches the model (D10 (d))
 LABEL_GAIN, LABEL_LOSS, LABEL_EQUIVALENT, LABEL_NONE = "gain", "loss", "equivalent", "no detectable difference"
 OUTSIDE_FAMILY = "descriptive (outside the family)"
 DISAGREE = "the test's direction and the mean's sign disagree"  # FR-016, amended 2026-10-24 (second amendment)
@@ -666,15 +680,244 @@ def _zero_five_sections(trials: list[Trial], params: dict[str, Any], arms: list[
     return out, inferential
 
 
-def render(receipts: list[dict[str, Any]], params: dict[str, Any]) -> str:
+ROT_KEEPS = (
+    f"**What is compared.** `{rot.FIXED}` (memkernel 0.10) against `{rot.BASELINE}` (memkernel 0.5 at "
+    "`641a508`), each on its own runtime with its own hooks, on the context-rot groups; `bare` and `claude_md` run "
+    "beside them. Each chain was seeded before its first session by the harness, as the grader, outside the agent's "
+    "sessions and receipts."
+)
+ROT_DISCLOSURES = (
+    "**Selection (FR-006).** A chain was measured only if, in the calibration, every valid informed-reference trial "
+    f"passed, every valid `{rot.BASELINE}` trial with the effect removed passed, and `{rot.BASELINE}` failed most "
+    "of its valid trials with the effect present. Chains are therefore selected because 0.5 fails them: a win shows "
+    "that the change rescues answers where the effect bites 0.5, not how often it bites in everyday work.",
+    "**The hook ledger's limit (FR-004).** SessionStart's time comes from the session's stream, with the harness's "
+    "timestamps; every other hook's time and characters come from the hook ledger, which is the agent's own report. "
+    "No primary comparison uses them.",
+    "**Tokens (D10 (d)).** Only SessionStart's output reaches the model, so only its blocks are counted, with the "
+    "Messages API's token-counting endpoint for the run's model; each count includes that request's few tokens of "
+    "framing. The other hooks' tokens are not applicable.",
+)
+
+
+def _median_text(values: list[int]) -> str:
+    from statistics import median
+
+    return _count(median(values)) if values else "-"
+
+
+def rot_sections(
+    receipts: list[dict[str, Any]],
+    params: dict[str, Any],
+    hook_tokens: dict[str, int] | None = None,
+    *,
+    treatment: str = rot.FIXED,
+) -> list[str]:
+    """The context-rot groups' report (memkernel-0-20 FR-008, SC-5, plan §4) from one phase's receipts: the primary
+    table, a table per group, the exclusions, the hook table and the repetition table, with the disclosures. The
+    analysis is the preregistered one (ROT_PREREGISTERED in ``params``). ``treatment`` is for the test suite alone,
+    which names the test-only stand-in in memkernel_fixed's place; the CLI never passes it."""
+    rot_receipts = [r for r in receipts if r["group"] in rot.GROUPS]
+    return [
+        *_rot_primary(rot_receipts, params, treatment),
+        *_rot_group_tables(rot_receipts),
+        *_rot_exclusions(rot_receipts),
+        *_rot_hooks(rot_receipts, hook_tokens or {}),
+        *_rot_repetition(rot_receipts),
+        "## Disclosures",
+        "",
+        *[f"- {text}" for text in ROT_DISCLOSURES],
+        "",
+    ]
+
+
+def _rot_primary(receipts: list[dict[str, Any]], params: dict[str, Any], treatment: str) -> list[str]:
+    """Per group, the treatment against memkernel_05 by chain verdicts over valid pairs (a pair with a trial excluded
+    in either arm removed), an exact sign test each, and Holm across the measured groups at the preregistered alpha. A
+    group is measured when it has at least min_qualified_chains preregistered chains; lc-rot-resume is descriptive."""
+    alpha, minimum = float(params["alpha"]), int(params["min_qualified_chains"])
+    chains: dict[str, int] = defaultdict(int)
+    for task in params["tasks"]:
+        chains[rot_group(str(task))] += 1
+    rows = {
+        group: rot.chain_verdicts([r for r in receipts if r["group"] == group], treatment, rot.BASELINE)
+        for group in rot.GROUPS
+    }
+    for row in rows.values():
+        row["p"] = sign_test(row["ahead"], row["behind"])
+    measured = [g for g in rot.MEASURED_GROUPS if chains[g] >= minimum]
+    adjusted = holm({g: rows[g]["p"] for g in measured})
+    lines = [
+        "## Primary comparison (context-rot groups)",
+        "",
+        f"The chain is the unit. Over a chain's valid pairs (the same chain and run, both trials scored, neither "
+        f"excluded), `{treatment}` wins the chain when it passes more often than `{rot.BASELINE}`, loses it when less "
+        f"often, and ties otherwise; a chain without a valid pair has no verdict. Exact two-sided sign test over the "
+        f"non-tied chains, Holm across the {len(measured)} measured group(s) at alpha {alpha}. A group is measured "
+        f"when at least {minimum} of its chains qualified; `{rot.RESUME_GROUP}` is descriptive (D9), outside the "
+        f"family.",
+        "",
+        f"| Group | Status | Chains | Chains with a verdict | Valid pairs | Pairs removed by an exclusion "
+        f"| {treatment} ahead | {rot.BASELINE} ahead | Tied | Sign test p | Holm-adjusted p | Label |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    labels: dict[str, str] = {}
+    for group in rot.GROUPS:
+        r = rows[group]
+        if group == rot.RESUME_GROUP:
+            status, holm_text, labels[group] = "descriptive (D9)", "-", OUTSIDE_FAMILY
+        elif group not in adjusted:
+            status, holm_text = f"not measured ({chains[group]} of {minimum} chains qualified)", "-"
+            labels[group] = "could not be measured with this task set"
+        else:
+            status, holm_text = "measured", f"{adjusted[group]:.4f}"
+            if r["chains"] == 0:
+                labels[group] = "no verdict (no valid pair)"
+            elif adjusted[group] < alpha and r["ahead"] > r["behind"]:
+                labels[group] = f"{treatment} ahead"
+            elif adjusted[group] < alpha and r["behind"] > r["ahead"]:
+                labels[group] = f"{treatment} behind"
+            else:
+                labels[group] = LABEL_NONE
+        lines.append(
+            f"| {group} | {status} | {chains[group]} | {r['chains']} | {r['pairs']} | {r['pairs_excluded']} "
+            f"| {r['ahead']} | {r['behind']} | {r['tied']} | {r['p']:.4f} | {holm_text} | {labels[group]} |"
+        )
+    result = "; ".join(f"`{g}` {labels[g]}" for g in measured) or "no group was measured"
+    return [*lines, "", f"**Result:** {result}.", ""]
+
+
+def _rot_group_tables(receipts: list[dict[str, Any]]) -> list[str]:
+    """FR-008's table per group: each slot's trials by result (an excluded or invalid trial is not scored)."""
+    lines: list[str] = []
+    for group in rot.GROUPS:
+        in_group = [r for r in receipts if r["group"] == group]
+        lines += [f"## {group}", ""]
+        if not in_group:
+            lines += ["Not run.", ""]
+            continue
+        counts: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+        for slots in rot.slot_results(in_group).values():
+            for slot, results in slots.items():
+                for result in results:
+                    counts[slot][result] += 1
+        lines += [
+            "| Slot | Trials | Passed | Failed | Excluded | Invalid |",
+            "|---|---|---|---|---|---|",
+            *[
+                f"| {slot} | {sum(c.values())} | {c['passed']} | {c['failed']} | {c['excluded']} | {c['invalid']} |"
+                for slot, c in sorted(counts.items())
+            ],
+            "",
+        ]
+    return lines
+
+
+def _rot_exclusions(receipts: list[dict[str, Any]]) -> list[str]:
+    """Every excluded trial, with the rule that excluded it (FR-003); excluded trials are graded and kept, and counted
+    apart from the scored ones."""
+    found: dict[tuple[str, str, str, int], set[str]] = defaultdict(set)
+    for r in receipts:
+        exclusion = r.get("exclusion") or {}
+        if exclusion.get("excluded"):
+            found[(r["group"], str(r["slot"]), r["task_id"], int(r["run_index"]))].add(str(exclusion.get("reason")))
+    lines = ["## Exclusions", ""]
+    if not found:
+        return [*lines, "None.", ""]
+    lines += ["| Group | Slot | Chain | Run | Reason |", "|---|---|---|---|---|"]
+    for (group, slot, task, run), reasons in sorted(found.items()):
+        lines.append(f"| {group} | {slot} | {task} | {run} | {'; '.join(sorted(reasons))} |")
+    return [*lines, ""]
+
+
+def _rot_hooks(receipts: list[dict[str, Any]], hook_tokens: dict[str, int]) -> list[str]:
+    """FR-004's hook table, per arm, group and event: median and total time and characters, and SessionStart's tokens
+    when count_tokens.py counted its blocks ("not applicable" for every other hook)."""
+    by: dict[tuple[str, str, str], list[dict[str, Any]]] = defaultdict(list)
+    for r in receipts:
+        for hook in r.get("hooks") or []:
+            by[(r["arm"], r["group"], hook["event"])].append(hook)
+    lines = [
+        "## Hooks",
+        "",
+        "SessionStart from the session's stream, every other hook from the hook ledger (the agent's own report).",
+        "",
+        "| Arm | Group | Event | Hooks | Failed | Median ms | Total ms | Median chars | Total chars "
+        "| Tokens (median / total) |",
+        "|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    if not by:
+        return [*lines[:2], "No hook ran.", ""]
+    for (arm, group, event), hooks in sorted(by.items()):
+        times = [h["duration_ms"] for h in hooks if h["duration_ms"] is not None]
+        chars = [h["stdout_chars"] for h in hooks]
+        if event != "SessionStart":
+            tokens = NOT_APPLICABLE
+        else:
+            counted = [hook_tokens[h["block_sha256"]] for h in hooks if h["block_sha256"] in hook_tokens]
+            tokens = (
+                f"{_median_text(counted)} / {sum(counted)} ({len(counted)} of {len(hooks)} counted)"
+                if counted
+                else "not counted"
+            )
+        lines.append(
+            f"| {arm} | {group} | {event} | {len(hooks)} | {sum(1 for h in hooks if h['exit_status'] != 0)} "
+            f"| {_median_text(times)} | {sum(times) if times else '-'} | {_median_text(chars)} | {sum(chars)} "
+            f"| {tokens} |"
+        )
+    return [*lines, ""]
+
+
+def _rot_repetition(receipts: list[dict[str, Any]]) -> list[str]:
+    """FR-005's table, per arm and group, for the sessions with the recall log on: the ref_ids shown more than once,
+    by block, before and after a compaction (sums over sessions)."""
+    by: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+    for r in receipts:
+        if r.get("repetition") is not None:
+            by[(r["arm"], r["group"])].append(r["repetition"])
+    lines = ["## Repetition", ""]
+    if not by:
+        return [*lines, "No session had the recall log on.", ""]
+    lines += [
+        "Per session, the memories shown more than once, by block, split at the stream's first compaction; MCP lines "
+        "are matched by run id, hook lines by session id, and lines naming neither are counted apart.",
+        "",
+        "| Arm | Group | Sessions | Log lines | Unmatched lines | Before: shown / distinct / repeated "
+        "| Before, repeated by block | After: shown / distinct / repeated | After, repeated by block |",
+        "|---|---|---|---|---|---|---|---|---|",
+    ]
+
+    def segment(counts: list[dict[str, Any]]) -> tuple[str, str]:
+        if not counts:
+            return "-", "-"
+        blocks: dict[str, int] = defaultdict(int)
+        for c in counts:
+            for block, b in c["by_block"].items():
+                blocks[block] += b["repeated"]
+        totals = " / ".join(str(sum(c[k] for c in counts)) for k in ("shown", "distinct", "repeated"))
+        return totals, ", ".join(f"{block} {n}" for block, n in sorted(blocks.items())) or "-"
+
+    for (arm, group), counts in sorted(by.items()):
+        before = segment([c["before_compaction"] for c in counts])
+        after = segment([c["after_compaction"] for c in counts if c["after_compaction"] is not None])
+        lines.append(
+            f"| {arm} | {group} | {len(counts)} | {sum(c['log_lines'] for c in counts)} "
+            f"| {sum(c['unmatched_lines'] for c in counts)} | {before[0]} | {before[1]} | {after[0]} | {after[1]} |"
+        )
+    return [*lines, ""]
+
+
+def render(receipts: list[dict[str, Any]], params: dict[str, Any], hook_tokens: dict[str, int] | None = None) -> str:
     measured = [r for r in receipts if r["phase"] == "measured"]
     calibration = [r for r in receipts if r["phase"] == "calibration"]
     tail = truncated_sessions(measured)
     trials = assemble(measured, tail)
-    arms = [a for a in params["arms"] if any(t.arm == a for t in trials)]
-    # an lc-correct measured run has its own preregistration and endpoint (memkernel-0-16; #168 step 6)
+    # an lc-correct measured run has its own preregistration and endpoint (memkernel-0-16; #168 step 6), and so has a
+    # context-rot one (memkernel-0-20)
     correct_run = bool(trials) and all(t.group == CORRECT_GROUP for t in trials)
-    keeps = CORRECT_KEEPS if correct_run else ZERO_FIVE_KEEPS
+    rot_run = bool(trials) and all(t.group in rot.GROUPS for t in trials)
+    arms = [a for a in params["arms"] if any(t.arm == a for t in trials)] if not rot_run else []
+    keeps = CORRECT_KEEPS if correct_run else ROT_KEEPS if rot_run else ZERO_FIVE_KEEPS
 
     out = [
         f"# {params['title']}",
@@ -695,6 +938,8 @@ def render(receipts: list[dict[str, Any]], params: dict[str, Any]) -> str:
     if correct_run:
         out += ["", *correct_endpoint(trials, params)]
         out += [f"## {CORRECT_GROUP}", "", *_correct_table(trials, arms), "", *_correct_pairs(trials, arms), ""]
+    elif rot_run:
+        out += ["", *rot_sections(measured, params, hook_tokens)]
     else:
         sections, inferential = _zero_five_sections(trials, params, arms)
         out += sections
@@ -713,7 +958,7 @@ def render(receipts: list[dict[str, Any]], params: dict[str, Any]) -> str:
             "",
         ]
         out += _api_error_lines(measured, tail, trials)
-    if not correct_run:  # the 0.5 endpoint's minimums; lc-correct's stop rule is applied before the run (D7)
+    if not correct_run and not rot_run:  # the 0.5 endpoint's minimums; lc-correct's stop rule is before the run (D7)
         min_inferential, min_tasks = int(params["min_pairs_inferential"]), int(params["min_tasks_inferential"])
         out += [
             "## Label",
@@ -852,7 +1097,19 @@ def preregistered_params(
     named = sorted({str(r["preregistration_sha256"]) for r in measured} - {digest})
     if named:
         raise ValueError(f"measured receipts name preregistration sha256 {', '.join(named)}, not this file's {digest}")
-    block = load_parameters(preregistration.decode("utf-8"))
+    text = preregistration.decode("utf-8")
+    planned_rot = {any(str(task).startswith(g + "-") for g in rot.GROUPS) for task in preregistered_tasks(text)}
+    found_rot = {r["group"] in rot.GROUPS for r in measured}
+    if planned_rot == {True, False} or found_rot == {True, False}:
+        raise ValueError("the context-rot groups have their own preregistration and run: report them on their own")
+    if found_rot - planned_rot:
+        wanted = (
+            "a context-rot preregistration" if True in found_rot else "a preregistration without context-rot groups"
+        )
+        raise ValueError(f"these measured receipts need {wanted}")
+    if planned_rot == {True}:
+        return _rot_preregistered_params(params, text, measured)
+    block = load_parameters(text)
     # Each has its own preregistration and endpoint (memkernel-0-16 FR-006): the preregistered tasks say which
     # analysis this is, and the measured receipts must all belong to it.
     planned = {str(task).startswith(CORRECT_GROUP + "-") for task in block["tasks"]}
@@ -884,6 +1141,63 @@ def preregistered_params(
             "is never made from part of the run"
         )
     return {**params, **{key: block[key] for key in keys}}
+
+
+def _rot_preregistered_params(params: dict[str, Any], text: str, measured: list[dict[str, Any]]) -> dict[str, Any]:
+    """A context-rot measured run's analysis from its preregistration's block (owner, 2026-12-22): ROT_PREREGISTERED,
+    which --params may not contradict; every measured receipt bound to the block's model, the code-freeze SHA, a
+    preregistered task, a measured slot of its group and a run within the runs; and the schedule rot_completeness
+    checks the receipts against, derived from the block."""
+    block = load_rot_parameters(text)
+    if block["phase"] != "measured":
+        raise ValueError(f"the preregistration's phase is {block['phase']}, not measured")
+    missing = [key for key in ROT_PREREGISTERED if key not in block]
+    if missing:
+        raise ValueError(f"the preregistration's parameters lack: {', '.join(missing)}")
+    alpha, minimum = block["alpha"], block["min_qualified_chains"]
+    if not (isinstance(alpha, int | float) and not isinstance(alpha, bool) and 0 < alpha < 1):
+        raise ValueError("alpha must be a number between 0 and 1")
+    if not (isinstance(minimum, int) and not isinstance(minimum, bool) and minimum > 0):
+        raise ValueError("min_qualified_chains must be a positive integer")
+    groups = {str(t): rot_group(str(t)) for t in block["tasks"]}
+    runs = int(block["runs_per_slot_per_task"])
+    schedule: dict[str, Any] = {"tasks": groups, "runs": runs}
+    differ = [key for key in ROT_PREREGISTERED if key in params and params[key] != block[key]]
+    if "rot_schedule" in params and params["rot_schedule"] != schedule:
+        differ.append("rot_schedule")
+    if differ:
+        raise ValueError(f"--params disagrees with the preregistration on: {', '.join(differ)}")
+    problems: dict[str, set[str]] = defaultdict(set)
+    for r in measured:
+        if r["model"] != block["model"]:
+            problems["model"].add(str(r["model"]))
+        if r["code_sha"] != str(params["code_sha"]):
+            problems["code_sha"].add(str(r["code_sha"]))
+        group = groups.get(r["task_id"])
+        if group is None:
+            problems["task"].add(str(r["task_id"]))
+        elif r.get("slot") not in {rot.slot_name(*s) for s in rot.allowed_slots("measured", group)}:
+            problems["slot"].add(str(r.get("slot")))
+        if not 0 <= r["run_index"] < runs:
+            problems["run_index"].add(str(r["run_index"]))
+    if problems:
+        found = "; ".join(f"{kind} {', '.join(sorted(values))}" for kind, values in sorted(problems.items()))
+        raise ValueError(f"measured receipts outside the preregistered experiment: {found}")
+    run_ids = sorted({str(r["run_id"]) for r in measured})
+    if len(run_ids) > 1:
+        raise ValueError(f"measured receipts come from {len(run_ids)} runs ({', '.join(run_ids)}): a report reads one")
+    return {**params, **{key: block[key] for key in ROT_PREREGISTERED}, "rot_schedule": schedule}
+
+
+def read_hook_tokens(path: Path, model: str) -> dict[str, int]:
+    """count_tokens.py's counts for ``model``: block sha256 to input tokens."""
+    counts: dict[str, int] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            entry = json.loads(line)
+            if entry["model"] == model:
+                counts[str(entry["block_sha256"])] = int(entry["input_tokens"])
+    return counts
 
 
 def missing_chains(measured: list[dict[str, Any]], block: dict[str, Any], arms_dir: Path | None = None) -> list[str]:
@@ -974,6 +1288,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--receipts", type=Path, action="append", required=True)
     parser.add_argument("--params", type=Path, required=True, help="title, SHAs and tag; the analysis is preregistered")
     parser.add_argument("--preregistration", type=Path, help="required whenever there are measured receipts")
+    parser.add_argument("--hook-tokens", type=Path, help="count_tokens.py's hook-tokens.jsonl (context-rot groups)")
     args = parser.parse_args(argv)
     receipts = [r for path in args.receipts for r in read_receipts(path)]
     for receipt in receipts:
@@ -982,9 +1297,6 @@ def main(argv: list[str]) -> int:
             print(f"invalid receipt {receipt.get('chain_id')}: {errors}", file=sys.stderr)
             return 1
     params = json.loads(args.params.read_text(encoding="utf-8"))
-    if problems := rot_completeness(receipts, params):
-        print(f"report: the rot receipts are incomplete: {'; '.join(problems[:5])}", file=sys.stderr)
-        return 1
     measured = [r for r in receipts if r["phase"] == "measured"]
     if measured and args.preregistration is None:
         print("measured receipts need --preregistration: the analysis is the preregistered one", file=sys.stderr)
@@ -995,7 +1307,17 @@ def main(argv: list[str]) -> int:
         except ValueError as exc:
             print(f"report: {exc}", file=sys.stderr)
             return 1
-    sys.stdout.write(render(receipts, params))
+    if problems := rot_completeness(receipts, params):  # a measured rot run's schedule is its preregistration's
+        print(f"report: the rot receipts are incomplete: {'; '.join(problems[:5])}", file=sys.stderr)
+        return 1
+    hook_tokens = None
+    if args.hook_tokens is not None:
+        try:
+            hook_tokens = read_hook_tokens(args.hook_tokens, str(params["model"]))
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            print(f"report: {args.hook_tokens} is not count_tokens.py's output: {exc!r}", file=sys.stderr)
+            return 1
+    sys.stdout.write(render(receipts, params, hook_tokens))
     return 0
 
 

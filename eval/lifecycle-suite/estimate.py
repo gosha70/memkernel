@@ -17,6 +17,10 @@ tasks, arms and runs, at the preregistered prices, plus the preregistered allowa
         the lc-correct calibration (#168 steps 4 and 5): refuse (exit 1) unless the image's Claude Code version and
         the limit are the preregistered ones; no cost estimate
 
+    estimate.py --rot --preregistration FILE [--limit USD]
+        a context-rot phase (pilot, calibration or measured), priced by G1's approved method (memkernel-0-20 plan,
+        G1): see rot_estimate; FILE is the phase's parameter block, ROT_REQUIRED
+
 The preregistration carries its parameters in exactly one fenced ``json`` block.
 """
 
@@ -31,6 +35,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
+import rot
 from records import read_receipts
 
 SUITE_DIR = Path(__file__).resolve().parent
@@ -63,6 +68,24 @@ CALIBRATION_REQUIRED = ("model", "claude_code_version", "tasks", "arms", "runs_p
 # are priced as memkernel: their curator and governed import make no model call.
 CORRECT_COST_GROUP = "lc-wiki"
 CORRECT_COST_PROXY = {"memkernel_governed": "memkernel", "memkernel_governed_oracle": "memkernel"}
+# The context-rot phases' parameter block (memkernel-0-20 plan §4, G1): the pilot runs the calibration's slots
+ROT_PHASES = ("pilot", "calibration", "measured")
+ROT_SLOT_TABLE = {"pilot": "calibration", "calibration": "calibration", "measured": "measured"}
+ROT_REQUIRED = (
+    "phase",
+    "model",
+    "tasks",
+    "runs_per_slot_per_task",
+    "prices_usd_per_mtok",
+    "prices_as_of",
+    "invalid_allowance",
+    "spend_limit_usd",
+)
+ROT_PILOT_RECEIPTS = "pilot_receipts"  # the calibration's and the measured run's: the pilot's receipts, by path
+# G1's pilot proxy: the largest arm-specific mean chain cost among 0.5's 150 measured lc-compact chains, each chain
+# with its compaction estimate priced as input ($0.237997, placebo, at the 0.5 preregistration's 2026-10-26 prices)
+PILOT_PROXY_RECEIPTS = "eval/lifecycle-suite/results/measured-20261027T002737Z/receipts.jsonl"
+PILOT_PROXY_GROUP = "lc-compact"
 _JSON_BLOCK = re.compile(r"^```json\n(.*?)^```", re.MULTILINE | re.DOTALL)
 
 
@@ -90,7 +113,7 @@ def _number(value: Any) -> bool:
     return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
 
 
-def _check_numbers(parameters: dict[str, Any]) -> None:
+def _check_numbers(parameters: dict[str, Any], runs_key: str = "runs_per_arm_per_task") -> None:
     """A spend check on NaN or a negative price passes anything; refuse such parameters outright."""
     prices = parameters["prices_usd_per_mtok"]
     bad = [] if isinstance(prices, dict) else ["prices_usd_per_mtok"]
@@ -98,9 +121,9 @@ def _check_numbers(parameters: dict[str, Any]) -> None:
         bad += [
             f"prices_usd_per_mtok.{cls}" for cls in TOKEN_CLASSES if not (_number(prices.get(cls)) and prices[cls] > 0)
         ]
-    runs = parameters["runs_per_arm_per_task"]
+    runs = parameters[runs_key]
     if not (isinstance(runs, int) and not isinstance(runs, bool) and runs > 0):
-        bad.append("runs_per_arm_per_task")
+        bad.append(runs_key)
     if not (_number(parameters["invalid_allowance"]) and parameters["invalid_allowance"] >= 0):
         bad.append("invalid_allowance")
     if not (_number(parameters["spend_limit_usd"]) and parameters["spend_limit_usd"] > 0):
@@ -275,6 +298,168 @@ def estimate(parameters: dict[str, Any], receipts: list[dict[str, Any]], suite: 
     }
 
 
+def preregistered_tasks(text: str) -> list[Any]:
+    """The tasks a parameter block names, whatever kind of block it is."""
+    tasks = _json_block(text, ("tasks",))["tasks"]
+    if not isinstance(tasks, list):
+        raise ValueError("tasks must be a list of task IDs")
+    return tasks
+
+
+def rot_group(task_id: str) -> str:
+    for group in rot.GROUPS:
+        if task_id.startswith(group + "-"):
+            return group
+    raise ValueError(f"task {task_id} belongs to no context-rot group")
+
+
+def load_rot_parameters(text: str) -> dict[str, Any]:
+    """A context-rot phase's parameter block: ROT_REQUIRED, and the pilot's receipts for the calibration and the
+    measured run; every task in a rot group."""
+    parameters = _json_block(text, ROT_REQUIRED)
+    if parameters["phase"] not in ROT_PHASES:
+        raise ValueError(f"phase must be one of {', '.join(ROT_PHASES)}")
+    if parameters["phase"] != "pilot" and ROT_PILOT_RECEIPTS not in parameters:
+        raise ValueError(
+            f"the parameters lack {ROT_PILOT_RECEIPTS}: the {parameters['phase']} is priced from the pilot"
+        )
+    tasks = parameters["tasks"]
+    if not (
+        isinstance(tasks, list) and tasks and all(isinstance(t, str) for t in tasks) and len(set(tasks)) == len(tasks)
+    ):
+        raise ValueError("tasks must be a non-empty list of distinct task IDs")
+    for task in tasks:
+        rot_group(task)
+    _check_numbers(parameters, "runs_per_slot_per_task")
+    return parameters
+
+
+def pilot_proxy(receipts: list[dict[str, Any]], prices: dict[str, float]) -> tuple[str, float]:
+    """G1's pilot proxy: the largest arm-specific mean chain cost among the PILOT_PROXY_GROUP chains, unrounded, with
+    the arm it belongs to."""
+    by_arm: dict[str, list[float]] = defaultdict(list)
+    for group, arm, cost in _priced_chains(receipts, prices).values():
+        if group == PILOT_PROXY_GROUP:
+            by_arm[arm].append(cost)
+    if not by_arm:
+        raise ValueError(f"the receipts hold no {PILOT_PROXY_GROUP} chain to price the pilot from")
+    return max(((arm, sum(costs) / len(costs)) for arm, costs in by_arm.items()), key=lambda item: (item[1], item[0]))
+
+
+def pilot_means(receipts: list[dict[str, Any]], prices: dict[str, float]) -> dict[tuple[str, str], float]:
+    """Each complete pilot (group, condition) mean (owner, 2026-12-22): the mean cost of the condition's full-length
+    chains, every session recorded; a chain cut short by an invalid session or a seed failure is left out."""
+    sessions: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+    for r in receipts:
+        if r["group"] in rot.GROUPS and r.get("slot"):
+            sessions[(r["run_id"], r["chain_id"])].append(r)
+    full = [
+        chain
+        for chain in sessions.values()
+        if all(r["stage"] != "seed" for r in chain)
+        and sorted(int(r["position"]) for r in chain) == list(range(int(chain[0]["chain_length"])))
+    ]
+    priced = _priced_chains([r for chain in full for r in chain], prices)
+    by: dict[tuple[str, str], list[float]] = defaultdict(list)
+    for chain in full:
+        by[(chain[0]["group"], chain[0]["slot"])].append(priced[(chain[0]["run_id"], chain[0]["chain_id"])][2])
+    return {key: sum(costs) / len(costs) for key, costs in sorted(by.items())}
+
+
+def rot_estimate(parameters: dict[str, Any], receipts: list[dict[str, Any]]) -> dict[str, Any]:
+    """A context-rot phase by G1's approved method, repriced at the phase's prices: every chain of the phase's slots
+    (ROT_SLOT_TABLE) for each task and run. The pilot: each chain at the pilot proxy. The calibration: each (group,
+    condition) at its complete pilot mean, refusing a condition without one. The measured run: a condition at its
+    complete pilot mean, else (an arm the pilot did not run, or no full-length chain) the group's largest complete
+    mean, else the largest across groups, else refuse. Then the invalid-trial allowance; the preflight margin is the
+    limit check's."""
+    prices = {k: float(v) for k, v in parameters["prices_usd_per_mtok"].items()}
+    phase, runs = parameters["phase"], int(parameters["runs_per_slot_per_task"])
+    tasks: dict[str, int] = defaultdict(int)
+    for task in parameters["tasks"]:
+        tasks[rot_group(task)] += 1
+    if phase == "pilot":
+        proxy_arm, proxy = pilot_proxy(receipts, prices)
+    else:
+        means = pilot_means(receipts, prices)
+    per_slot: dict[str, dict[str, Any]] = {}
+    for group in sorted(tasks):
+        for arm, variant in rot.allowed_slots(ROT_SLOT_TABLE[phase], group):
+            slot = rot.slot_name(arm, variant)
+            if phase == "pilot":
+                mean, basis = proxy, f"the pilot proxy: 0.5 {PILOT_PROXY_GROUP} {proxy_arm}"
+            elif (group, slot) in means:
+                mean, basis = means[(group, slot)], "its pilot mean"
+            elif phase == "calibration":
+                raise ValueError(f"the pilot receipts hold no full-length {group} {slot} chain to price it from")
+            else:
+                own = {s: m for (g, s), m in means.items() if g == group}
+                if own:
+                    worst = max(own, key=lambda s: (own[s], s))
+                    mean, basis = own[worst], f"the group's largest pilot mean, {worst}"
+                elif means:
+                    (g, worst) = max(means, key=lambda key: (means[key], key))
+                    mean, basis = means[(g, worst)], f"the largest pilot mean, {g} {worst}"
+                else:
+                    raise ValueError(f"the pilot receipts hold no full-length chain to price {group} {slot} from")
+            chains = runs * tasks[group]
+            per_slot[f"{group} {slot}"] = {
+                "chains": chains,
+                "mean_chain_usd": mean,
+                "usd": mean * chains,
+                "basis": basis,
+            }
+    subtotal = sum(g["usd"] for g in per_slot.values())
+    return {
+        "per_group": per_slot,
+        "subtotal_usd": subtotal,
+        "total_usd": subtotal * (1 + float(parameters["invalid_allowance"])),
+    }
+
+
+def check_limit(total: float, parameters: dict[str, Any], limit: float) -> tuple[bool, str]:
+    """The preflight check (FR-016): the limit entered is the preregistered one, and the estimate plus
+    PREFLIGHT_MARGIN is within it. Returns whether it passes, and the line to print."""
+    if not (math.isfinite(limit) and limit > 0 and math.isfinite(total)):
+        return False, "estimate: the limit and the estimate must be finite, positive amounts; refusing"
+    preregistered = float(parameters["spend_limit_usd"])
+    if limit != preregistered:
+        return (
+            False,
+            f"estimate: the limit entered, ${limit:.2f}, is not the preregistered ${preregistered:.2f}; refusing",
+        )
+    needed = total * (1 + PREFLIGHT_MARGIN)
+    if needed > limit:
+        return False, (
+            f"estimate: the estimate plus {PREFLIGHT_MARGIN:.0%}, ${needed:.2f}, exceeds the spend limit "
+            f"${limit:.2f}; refusing"
+        )
+    return True, f"estimate: plus {PREFLIGHT_MARGIN:.0%}, ${needed:.2f}, is within the spend limit ${limit:.2f}"
+
+
+def _rot_main(args: argparse.Namespace) -> int:
+    """A context-rot phase's estimate, and with --limit its preflight check."""
+    try:
+        parameters = load_rot_parameters(args.preregistration.read_text(encoding="utf-8"))
+        source = PILOT_PROXY_RECEIPTS if parameters["phase"] == "pilot" else str(parameters[ROT_PILOT_RECEIPTS])
+        result = rot_estimate(parameters, read_receipts(args.repo / source))
+    except (OSError, ValueError) as exc:
+        print(f"estimate: {exc}", file=sys.stderr)
+        return 1
+    for slot, g in result["per_group"].items():
+        print(f"estimate: {slot}: {g['chains']} chains x ${g['mean_chain_usd']:.4f} ({g['basis']}) = ${g['usd']:.2f}")
+    print(
+        f"estimate: the {parameters['phase']}: ${result['total_usd']:.2f} (${result['subtotal_usd']:.2f} plus "
+        f"{float(parameters['invalid_allowance']):.0%} for invalid trials; prices of {parameters['prices_as_of']}, "
+        f"priced from {source})"
+    )
+    if args.limit is None:
+        return 0
+    passed, line = check_limit(result["total_usd"], parameters, args.limit)
+    print(line, file=sys.stdout if passed else sys.stderr)
+    return 0 if passed else 1
+
+
 def runner_args(parameters: dict[str, Any]) -> list[str]:
     args = [item for task in parameters["tasks"] for item in ("--task", task)]
     args += [item for arm in parameters["arms"] for item in ("--arm", arm)]
@@ -318,9 +503,13 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--runner-args", action="store_true")
     parser.add_argument("--calibration", action="store_true", help="an lc-correct calibration's preregistration")
     parser.add_argument("--claude-code-version", help="the image's Claude Code version (with --calibration)")
+    parser.add_argument("--rot", action="store_true", help="a context-rot phase's parameter block (pilot, calibration "
+                        "or measured)")  # fmt: skip
     args = parser.parse_args(argv)
     if args.calibration:
         return _calibration_main(args)
+    if args.rot:
+        return _rot_main(args)
     try:
         parameters = load_parameters(args.preregistration.read_text(encoding="utf-8"))
         check_measured_analysis(parameters)
@@ -341,26 +530,9 @@ def main(argv: list[str]) -> int:
     )
     if args.limit is None:
         return 0
-    if not (math.isfinite(args.limit) and args.limit > 0 and math.isfinite(result["total_usd"])):
-        print("estimate: the limit and the estimate must be finite, positive amounts; refusing", file=sys.stderr)
-        return 1
-    preregistered = float(parameters["spend_limit_usd"])
-    if args.limit != preregistered:
-        print(
-            f"estimate: the limit entered, ${args.limit:.2f}, is not the preregistered ${preregistered:.2f}; refusing",
-            file=sys.stderr,
-        )
-        return 1
-    needed = result["total_usd"] * (1 + PREFLIGHT_MARGIN)
-    if needed > args.limit:
-        print(
-            f"estimate: the estimate plus {PREFLIGHT_MARGIN:.0%}, ${needed:.2f}, exceeds the spend limit "
-            f"${args.limit:.2f}; refusing",
-            file=sys.stderr,
-        )
-        return 1
-    print(f"estimate: plus {PREFLIGHT_MARGIN:.0%}, ${needed:.2f}, is within the spend limit ${args.limit:.2f}")
-    return 0
+    passed, line = check_limit(result["total_usd"], parameters, args.limit)
+    print(line, file=sys.stdout if passed else sys.stderr)
+    return 0 if passed else 1
 
 
 if __name__ == "__main__":

@@ -41,6 +41,8 @@ MemKernel gives Claude Code (and any MCP-compatible copilot) persistent memory a
 
 **memkernel was not ahead of `CLAUDE.md`:** this task set separates the arms from the negative control, not from each other. It also cost more: memkernel used 4.49M input and cache tokens against `CLAUDE.md`'s 2.74M, about 64% more for the same 30 of 30. The harness delivered every correction by script, so the run shows that a correction reaches the agent, not whether agents record corrections on their own.
 
+**Context rot ([#170](https://github.com/gosha70/memkernel/issues/170), not yet run).** The suite has the harness for five context-rot task groups (`lc-rot-compact`, `lc-rot-distractor`, `lc-rot-repetition`, `lc-rot-dilution`, and the descriptive `lc-rot-resume`), to compare memkernel 0.10 (`memkernel_fixed`, added when 0.10.0 is published) with 0.5 (`memkernel_05`), each on its own pinned runtime with its own hooks. The harness covers seeding, exclusion rules, qualification from a calibration, the cost estimate (`estimate.py --rot`), and a report with a table per group, hook time and tokens, and repetition. It is tested with a stub agent only: no task chain has been written and nothing has been run, so no result is claimed.
+
 ---
 
 ## Requirements
