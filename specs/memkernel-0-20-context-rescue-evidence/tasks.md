@@ -144,6 +144,50 @@ the API. The production `memkernel_fixed` arm is not in this build (P1).
   2026-12-22)
 - [ ] Ruff, mypy, the fast suite and coverage ≥ 80% (SC-4); the README's lifecycle-suite section and CHANGELOG
 
+## US5: grade a rot calibration, and the seeding helper's flag (pilot PR A; plan-pilot.md, FR-006)
+- [ ] The rot groups are graded in the calibration phase, as lc-correct is (`runner.py`'s `gradeable`); the
+  calibration runs `informed_rot` and `memkernel_05` only
+- [ ] `memkernel_05`'s calibration results are seen before the measured preregistration by design (FR-006): the
+  measured report's selection disclosure says so, and that the measured run uses fresh trials, none from the
+  calibration (owner, 2026-12-22)
+- [ ] `--seed-ops-script` on the runner (the image's copy in `/opt/agent-tools`, readable by `grader`)
+- [ ] Tests: a calibration-phase rot run is graded; `qualify.py --rot` qualifies and drops chains from its real
+  receipts; the measured report carries the disclosure
+
+## US6: the pilot's chains and their mechanism check (pilot PR B; plan-pilot.md, FR-003, D6 step 3)
+- [ ] 2 chains per group for all five groups (O1 (b)) under `eval/lifecycle-suite/tasks/`, each with its task,
+  checker, oracle and fixture tree, `rot`, `variants.effect_removed` (none for `lc-rot-resume`), `seed`, `reference`
+  and `exclusion`, following FR-003's design for its group
+- [ ] A new task field, `mechanism.stale` (the pattern of the stale or competing content), validated on load
+- [ ] The no-cost mechanism check per chain (owner, 2026-12-22): seeded under the 0.5 runtime and the stand-in, its
+  hooks run without an agent in the order its sessions fire them; passes when, with the effect, 0.5's injected block
+  shows the stale or competing content and, with the effect removed, does not (`lc-rot-resume`: 0.5's `resume`
+  block shows the seeded fact); the stand-in's blocks recorded beside 0.5's, not asserted; in the 0.5 CI job
+- [ ] Tests: each chain loads and validates; passes its checker with the oracle answer and fails with the old rule's;
+  the effect-removed variant differs only by its override; the stub run of each with every calibration slot is valid
+- [ ] A chain whose mechanism check fails is rewritten or dropped before the pilot
+
+## US7: the pilot image and `run.sh pilot` (pilot PR C; plan-pilot.md, P3)
+- [ ] The image installs the 0.5 runtime at build time from the committed pins, with `install_runtime_mk05.sh`'s
+  hash checks; `build.sh` hands the pinned tree and requirements into the build context (the image has no history)
+- [ ] The 0.5 runtime's hooks readable by `agent`, its venv by `agent` and `grader`; `seed_ops.py` in
+  `/opt/agent-tools`
+- [ ] `run.sh pilot`: reads the `phase: pilot` parameter block at `/prereg`; refuses before the key unless the image's
+  Claude Code (2.1.288, O2 (a)) and the limit are the block's; prices it (`estimate.py --rot --limit`); runs the
+  calibration slots with `--runtime mk05=...` in two runner invocations (measured groups, `lc-rot-resume`); scans
+  for secrets
+- [ ] `run.sh demo` gains the 0.5 runtime's checks: its pin check, its hooks as `agent` exiting 0, a stub rot chain
+  seeded as `grader`
+- [ ] Tests for the mode's refusals, as for `calibrate-lc-correct` (`tests/unit/test_calibration_run.py`)
+- [ ] `qualify.py --rot` reads both pilot runs' receipts together (the two runner invocations' files concatenated),
+  and both files are committed with the result (owner, 2026-12-23)
+
+## Pilot gates (owner)
+- [ ] O3: the price vector for `claude-sonnet-5-5` with its date, the allowance and the spend limit; then the
+  pilot's parameter block, priced by `estimate.py --rot`
+- [ ] Building the pilot image in the Lima VM, under a new tag (the existing image and its runs untouched)
+- [ ] The pilot's spend; then `qualify.py --rot` on its receipts, committed with them, and D5 confirmed
+
 ## Decided gates
 - [x] G1: the pricing method, approved by the owner on 2026-12-20 (plan.md); prices, allowance, limit and the
   pilot's spend still need their own approval
