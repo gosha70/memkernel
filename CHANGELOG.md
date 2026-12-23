@@ -27,6 +27,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **The context-rot groups get their estimate and report** (#170, US4; specs/memkernel-0-20-context-rescue-evidence).
+  `estimate.py --rot` prices a pilot, calibration or measured phase by the owner-approved method: the pilot at the
+  largest arm mean of 0.5's 150 measured `lc-compact` chains ($0.237997 a chain at 0.5's prices), the calibration at
+  each condition's mean over the pilot's full-length chains, and measured arms the pilot did not run at the group's
+  largest such mean (else the largest across groups), repriced at the phase's prices, plus the invalid-trial
+  allowance and the 30% preflight margin. `report.py` renders a measured rot run from its preregistration (`alpha`
+  and the minimum of qualified chains per group): `memkernel_fixed` against `memkernel_05` per group by chain
+  verdicts over valid pairs, with a sign test and Holm across the measured groups, a table per group, the exclusions,
+  a hook table (SessionStart tokens from `--hook-tokens` when counted) and a repetition table, with the selection
+  and the hook ledger's limit disclosed. The lc-correct and 0.5 reports are unchanged. The 0.5 CI job runs every
+  fixture group end to end with both memkernel runtimes.
 - **The lifecycle suite runs the context-rot groups** (#170, US3; specs/memkernel-0-20-context-rescue-evidence).
   Rot tasks (`lc-rot-compact`, `-distractor`, `-repetition`, `-dilution` and D9's descriptive `-resume`) carry
   their effect, an `effect_removed` variant the runner applies, a reference brief for the new calibration-only

@@ -213,7 +213,7 @@ def _measure_setup(tmp_path: Path, *, preregistered_limit: float = 150, runs: in
     repo = tmp_path / "repo"
     suite = repo / "eval" / "lifecycle-suite"  # as in the image: the repository's layout under /opt/memkernel
     shutil.copytree(env["CALIBRATION_SUITE_DIR"], suite)
-    for name in ("estimate.py", "records.py"):
+    for name in ("estimate.py", "records.py", "rot.py"):
         shutil.copy(SUITE_DIR / name, suite / name)
     for config in (SUITE_DIR / "arms").glob("*/config.frozen.json"):
         (suite / "arms" / config.parent.name).mkdir(parents=True)
@@ -403,7 +403,7 @@ CORRECT_TASKS = sorted(p.name for p in (SUITE_DIR / "tasks").iterdir() if p.name
 def _calibration_setup(tmp_path: Path, *, limit: float = 50, **changes: Any) -> dict[str, str]:
     env = _setup(tmp_path)
     suite = Path(env["CALIBRATION_SUITE_DIR"])
-    for name in ("estimate.py", "records.py"):
+    for name in ("estimate.py", "records.py", "rot.py"):
         shutil.copy(SUITE_DIR / name, suite / name)
     for task in CORRECT_TASKS:  # the chains the preregistration must name, all of them
         (suite / "tasks" / task).mkdir(parents=True)
