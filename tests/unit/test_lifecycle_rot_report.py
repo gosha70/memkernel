@@ -262,6 +262,9 @@ def test_the_group_tables_and_the_exclusions_list_each_slots_trials() -> None:
         lines
     )
     assert any(line.startswith("- **Selection (FR-006).**") for line in lines)
+    selection = next(line for line in lines if line.startswith("- **Selection (FR-006).**"))  # plan-pilot.md PR A
+    assert "its calibration results were seen before the measured preregistration, by design" in selection
+    assert "The measured run's trials are fresh; none comes from the calibration" in selection
     assert any(line.startswith("- **The hook ledger's limit (FR-004).**") for line in lines)
 
 
@@ -383,6 +386,7 @@ def test_the_report_cli_renders_a_complete_measured_rot_run_from_its_preregistra
     for group in rot.GROUPS:
         assert f"\n## {group}\n" in text
     assert "## Hooks" in text and "## Repetition" in text and "## Exclusions" in text
+    assert "The context-rot calibration is graded to qualify chains" in text and "are not graded" not in text
     broken = tmp_path / "hook-tokens.jsonl"
     broken.write_text('{"model": "stub"}\n')
     with redirect_stdout(io.StringIO()), redirect_stderr(err := io.StringIO()):

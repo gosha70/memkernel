@@ -185,6 +185,53 @@ def test_the_cli_takes_slots_or_arms_never_both() -> None:
         assert raised.value.code == 2
 
 
+def test_the_cli_passes_the_seed_helper_it_is_given(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """plan-pilot.md PR A: in the image the grader cannot read the repository, so run.sh passes the agent tools'
+    copy."""
+    seen: list[Any] = []
+
+    def fake_run(cfg: Any, *args: Any, **kwargs: Any) -> Path:
+        seen.append(cfg)
+        return tmp_path / "receipts.jsonl"
+
+    monkeypatch.setattr(runner, "run", fake_run)
+    base = ["run", "--task", "t", "--run-root", str(tmp_path), "--run-id", "r", "--phase", "calibration", "--model",
+            "m", "--code-sha", "c", "--memkernel-cmd", "m", "--memkernel-python", "p", "--shared-cache", str(tmp_path),
+            "--slot", "informed_rot:with_effect"]  # fmt: skip
+    assert runner.main(base) == 0 and seen[-1].seed_ops_script == SUITE_DIR / "seed_ops.py"
+    copy = tmp_path / "agent-tools" / "seed_ops.py"
+    assert runner.main([*base, "--seed-ops-script", str(copy)]) == 0 and seen[-1].seed_ops_script == copy
+
+
+def _calibration_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tasks: list[str], slots: list[tuple[str, str]]
+) -> list[dict[str, Any]]:
+    """A real calibration-phase run through the runner with the stub agent; only the image's own checks (its users,
+    the agent command, the repository unreadable to the agent) are skipped, as for the other calibration tests."""
+    monkeypatch.setattr(runner, "require_isolated_image", lambda cfg: None)
+    monkeypatch.setattr(runner, "require_agent_command", lambda cfg, what: None)
+    monkeypatch.setattr(runner, "require_agent_identity", lambda cfg: None)
+    _folder, receipts = _run(tmp_path, monkeypatch, tasks, slots, phase="calibration")
+    return receipts
+
+
+def test_a_rot_calibration_is_graded_and_qualification_refuses_an_ungraded_receipt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """plan-pilot.md PR A (FR-006): a rot calibration's evaluation sessions are graded, as lc-correct's are, so
+    qualify.py --rot reads real pass/fail; a valid evaluation receipt without an outcome is refused, never counted as
+    failed. The run with memkernel_05's slots, and qualification from it, need the 0.5 runtime: see
+    tests/integration/test_lifecycle_runtime_mk05.py."""
+    receipts = _calibration_run(tmp_path, monkeypatch, FIXTURE_IDS, [("informed_rot", "with_effect")])
+    assert {r["phase"] for r in receipts} == {"calibration"} and all(r["valid"] for r in receipts)
+    final = [r for r in receipts if r["stage"] == "evaluation"]
+    assert len(final) == len(FIXTURE_IDS) and all(r["outcome"] == "passed" and r["checker_passed"] for r in final)
+    ungraded = [{**r, "outcome": None} if r["stage"] == "evaluation" else r for r in receipts]
+    tasks = {task: runner.load_task(TASKS / task).group for task in FIXTURE_IDS}
+    with pytest.raises(ValueError, match="without an outcome was never graded"):
+        qualify.qualify_rot(ungraded, tasks, 1)
+
+
 # ── stub chains of every fixture group ────────────────────────
 
 

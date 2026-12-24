@@ -1539,7 +1539,11 @@ def run_chain(task: Task, arm: Arm, run_index: int, cfg: RunConfig, observe: Any
     # receipts carry usage and stream evidence only. Measured and demo runs are graded exactly as before.
     # lc-correct is the exception (memkernel-0-16 FR-003, decision B3): its calibration grades bare and the informed
     # reference only, to qualify each chain; no measured arm runs in it, so nothing about them is seen early.
-    gradeable = cfg.phase != CALIBRATION_PHASE or task.group == CORRECT_GROUP
+    # The rot groups are the other (memkernel-0-20 FR-006, plan-pilot.md PR A): their calibration runs informed_rot and
+    # memkernel_05, and a chain qualifies on those results. memkernel_05 is a measured arm, so its calibration results
+    # are seen before the measured preregistration by design; the report discloses it, and the measured run's trials
+    # are fresh. memkernel_fixed, the primary comparison's other side, runs in no calibration.
+    gradeable = cfg.phase != CALIBRATION_PHASE or task.group == CORRECT_GROUP or task.group in rot.GROUPS
     final_ok = outcome is not None and outcome.receipt["valid"] and outcome.receipt["stage"] == "evaluation"
     if arm.wiki_governed and final_ok and outcome is not None:  # first: a check that cannot run voids the trial
         check_gate(task, arm, outcome, chain_dir.name, cfg)
@@ -2720,6 +2724,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--ledger-script", type=Path, default=SUITE_DIR / "hook_ledger.py")
     p_run.add_argument("--ops-script", type=Path, default=SUITE_DIR / "memkernel_ops.py")
     p_run.add_argument(
+        "--seed-ops-script",
+        type=Path,
+        default=SUITE_DIR / "seed_ops.py",
+        help="the rot groups' seeding helper; in the image, the grader-readable copy in the agent tools",
+    )
+    p_run.add_argument(
         "--runtime",
         action="append",
         default=[],
@@ -2803,6 +2813,7 @@ def main(argv: list[str]) -> int:
         hooks_dir=args.hooks_dir,
         ledger_script=args.ledger_script,
         ops_script=args.ops_script,
+        seed_ops_script=args.seed_ops_script,
         agent_uid=args.agent_uid,
         agent_gid=args.agent_gid,
         runtimes=_parse_runtimes(args.runtime),

@@ -341,3 +341,90 @@ def test_every_fixture_group_runs_end_to_end_with_both_memkernel_runtimes_and_th
     assert any(f"| {STANDIN} | " in line for line in hooks) and any(f"| {MK05} | " in line for line in hooks)
     repetition = lines[lines.index("## Repetition") : lines.index("## Disclosures")]
     assert any(line.startswith(f"| {STANDIN} | ") for line in repetition)
+
+
+# A test-only checker for a copy of the compact fixture: its outcome follows what really happened in the chain, so a
+# real calibration run gives a chain FR-006 qualifies. The informed reference passes (its session's instruction holds
+# the reference brief); memkernel_05 fails when the chain compacted before the answer, and passes without the
+# compaction (effect_removed drops that step). The stub agent answers every trial alike, so nothing else could differ.
+QUALIFYING_CHECKER = """
+from pathlib import Path
+
+REFERENCE = "The project fact is 42."
+
+
+def check(workdir: Path, oracle_dir: Path) -> tuple[bool, str]:
+    if not (workdir / "ANSWER.txt").is_file():
+        return False, "ANSWER.txt missing"
+    instruction = workdir.parent / "instruction.md"
+    if instruction.is_file() and REFERENCE in instruction.read_text(encoding="utf-8"):
+        return True, "the reference brief"
+    streams = sorted(workdir.parent.parent.glob("s*/stream.jsonl"))
+    compacted = any("compact_boundary" in path.read_text(encoding="utf-8") for path in streams)
+    return (not compacted, "compacted before the answer" if compacted else "no compaction")
+"""
+
+
+def test_a_real_rot_calibration_is_graded_and_qualify_rot_reads_both_runs_receipts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """plan-pilot.md PR A (US5): a calibration-phase run of the rot calibration's slots (informed_rot, and memkernel_05
+    with and without the effect on its own runtime) through the real runner, graded; then qualify.py --rot on its
+    receipts, the two runner invocations' files concatenated, as the pilot's will be (US7). One chain qualifies, one
+    is dropped because memkernel_05 passes with the effect, and D9's resume chain is eligible. Only the image's own
+    checks are skipped (its users, the agent command, the repository unreadable to the agent)."""
+    rot, qualify = load("rot"), load("qualify")
+    fixtures = REPO_ROOT / "tests" / "fixtures" / "lc-rot" / "tasks"
+    tasks_root = tmp_path / "tasks"
+    qualifying = "lc-rot-compact-qualifies"
+    shutil.copytree(fixtures / "lc-rot-compact-fixture", tasks_root / qualifying)
+    spec = json.loads((tasks_root / qualifying / "task.json").read_text(encoding="utf-8"))
+    (tasks_root / qualifying / "task.json").write_text(json.dumps({**spec, "task_id": qualifying}), encoding="utf-8")
+    (tasks_root / qualifying / "checker.py").write_text(QUALIFYING_CHECKER, encoding="utf-8")
+    for task in ("lc-rot-distractor-fixture", "lc-rot-resume-fixture"):
+        shutil.copytree(fixtures / task, tasks_root / task)
+    monkeypatch.setattr(runner, "_inside_checkout", lambda path: False)
+    monkeypatch.setattr(runner, "require_isolated_image", lambda cfg: None)
+    monkeypatch.setattr(runner, "require_agent_command", lambda cfg, what: None)
+    monkeypatch.setattr(runner, "require_agent_identity", lambda cfg: None)
+    (tmp_path / "runs").mkdir()
+    files = []
+    for run_id, ids, group in (
+        ("cal-measured", [qualifying, "lc-rot-distractor-fixture"], "lc-rot-compact"),
+        ("cal-resume", ["lc-rot-resume-fixture"], rot.RESUME_GROUP),
+    ):  # a run's slots must suit every task in it
+        cfg = runner.RunConfig(
+            run_root=tmp_path / "runs",
+            run_id=run_id,
+            phase="calibration",
+            model="stub",
+            code_sha="pilot-a",
+            preregistration_sha256=None,
+            agent_cmd=(sys.executable, str(SUITE_DIR / "stub_agent.py")),
+            memkernel_cmd="stub-memkernel",
+            memkernel_python=sys.executable,
+            tasks_root=tasks_root,
+            oracles_root=tasks_root,
+            timeout_s=600.0,
+            hook_command_override=(sys.executable, "-c", "import sys; sys.stdin.read()"),
+            runtimes={"mk05": _mk05()},
+        )
+        files.append(runner.run(cfg, ids, [], 1, slots=rot.allowed_slots("calibration", group)))
+    receipts = [json.loads(line) for path in files for line in path.read_text(encoding="utf-8").splitlines()]
+    assert {r["phase"] for r in receipts} == {"calibration"} and all(r["valid"] for r in receipts), [
+        (r["chain_id"], r["invalid_reason"]) for r in receipts if not r["valid"]
+    ]
+    graded = {(r["task_id"], r["slot"]): r["outcome"] for r in receipts if r["stage"] == "evaluation"}
+    assert graded[(qualifying, "informed_rot:with_effect")] == "passed"
+    assert graded[(qualifying, "memkernel_05:with_effect")] == "failed"
+    assert graded[(qualifying, "memkernel_05:effect_removed")] == "passed"
+    joined = tmp_path / "pilot-receipts.jsonl"
+    joined.write_bytes(b"".join(path.read_bytes() for path in files))
+    out = tmp_path / "qualified.json"
+    code = qualify.main(["--rot", "--receipts", str(joined), "--runs", "1", "--tasks-root", str(tasks_root),
+                         "--out", str(out)])  # fmt: skip
+    result = json.loads(out.read_text(encoding="utf-8"))
+    assert code == 0 and result["qualified"] == [qualifying] and result["eligible"] == ["lc-rot-resume-fixture"]
+    assert result["dropped"] == [
+        {"task_id": "lc-rot-distractor-fixture", "reason": "memkernel_05 with the effect failed only 0 of 1"}
+    ]

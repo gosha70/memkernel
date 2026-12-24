@@ -212,6 +212,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **A context-rot calibration is graded** (#170, pilot PR A; specs/memkernel-0-20-context-rescue-evidence
+  plan-pilot.md). The runner graded a calibration only for lc-correct, so a rot calibration's receipts carried no
+  outcome and `qualify.py --rot` would have dropped every chain. The rot groups' calibration (`informed_rot`, and
+  `memkernel_05` with and without the effect) is now graded, as FR-006 needs, and `qualify.py --rot` refuses a
+  valid evaluation receipt that was never graded rather than count it as failed. `memkernel_05` is a measured arm,
+  so the measured report's selection disclosure now says its calibration results were seen before the measured
+  preregistration by design, and that the measured run's trials are fresh. The runner gains `--seed-ops-script`,
+  so the image can pass a copy of the seeding helper its `grader` user can read.
 - **Two lc-correct fixtures' `obsolete_patterns` now match the old rule as agents recorded it** (#196). In the
   measured run of 2026-12-19, `review-approvals`' patterns missed "may merge after one approval from any maintainer",
   and `invoice-rounding`'s missed a draft whose example was 2.675 rather than 2.345. The scripted curator refused 4
