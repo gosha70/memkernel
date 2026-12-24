@@ -151,6 +151,19 @@ def test_creates_and_appends_land_through_propose_and_promote(tmp_path: Path) ->
     assert report.proposal is not None and _applied(tmp_path) == [report.proposal]
 
 
+def test_a_mistyped_similar_pages_variable_does_not_fail_the_gated_export(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#205: wiki-studio 0.11.0 reads ``WIKI_STUDIO_SIMILAR_PAGES`` in ``for_root`` and ranks similar pages at
+    ``propose``; the bridge turns both off where wiki-studio takes ``similar_pages``, so a mistyped value is never
+    read, and the export lands as without it. The "wiki-studio latest" job runs this on the newest release."""
+    monkeypatch.setenv("WIKI_STUDIO_SIMILAR_PAGES", "of")
+    report = _exporter(tmp_path, DECISION, OTHER).export()
+
+    assert report.gated is True and report.gate_error is None and len(report.written) == 2
+    assert report.proposal is not None and _applied(tmp_path) == [report.proposal]
+
+
 # ── SC-2: concurrency ─────────────────────────────────────────────────────────
 
 

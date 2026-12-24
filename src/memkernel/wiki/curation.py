@@ -54,6 +54,8 @@ CURATION_KIND_ORDER = (
     "open-conflict",
     "conflict-one-sided",
     "conflict-dangling",
+    "source-revision-changed",  # wiki-studio 0.11.0 (#205): a cited file changed where the page points
+    "source-not-at-revision",  # wiki-studio 0.11.0 (#205): the citation's revision lacks the path, or is unknown
     "stale-claim",
     "weak-orphan",
     "missing-cross-link",

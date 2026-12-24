@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import inspect
 import json
 import logging
 import os
@@ -94,6 +95,22 @@ class LintError(RuntimeError):
     """wiki-studio is installed but its lint pass failed; the export itself is unaffected."""
 
 
+SIMILAR_PAGES_PARAMETER = "similar_pages"  # WikiPaths.for_root's, from wiki-studio 0.11.0 (#205)
+
+
+def wiki_paths(project_root: Path, **kwargs: Any) -> Any:
+    """``WikiPaths.for_root(project_root, **kwargs)``, with ``similar_pages=False`` where the installed wiki-studio
+    takes it (0.11.0 and later; #205). The bridge promotes right after it proposes and never reads the similar-pages
+    hint, so ``propose`` skips that ranking; and ``for_root`` then never reads ``WIKI_STUDIO_SIMILAR_PAGES``, whose
+    mistyped value would otherwise fail every bridge call. Earlier versions read no such variable and take no such
+    argument, so it is passed only where it exists."""
+    from wiki_studio.paths import WikiPaths
+
+    if SIMILAR_PAGES_PARAMETER in inspect.signature(WikiPaths.for_root).parameters:
+        kwargs[SIMILAR_PAGES_PARAMETER] = False
+    return WikiPaths.for_root(project_root, **kwargs)
+
+
 def load_studio(*, require_studio: bool = False) -> Any | None:
     """Return the ``wiki_studio.api`` module, or ``None`` when the extra is not installed.
 
@@ -130,9 +147,7 @@ def lint_wiki(wiki_dir: Path, project_root: Path, *, require_studio: bool = Fals
         api = load_studio(require_studio=require_studio)
         if api is None:
             return None
-        from wiki_studio.paths import WikiPaths
-
-        result = api.lint(WikiPaths.for_root(project_root, wiki_dir=wiki_dir), health=True)
+        result = api.lint(wiki_paths(project_root, wiki_dir=wiki_dir), health=True)
         health = (
             [
                 HealthItem(
@@ -275,9 +290,7 @@ def governed_preflight(wiki_dir: Path, project_root: Path) -> Any:
     if api is None:
         raise GateError(f"MEMKERNEL_WIKI_MODE=governed needs wiki-studio, which is not installed; {INSTALL_HINT}")
     try:
-        from wiki_studio.paths import WikiPaths
-
-        info = api.info(WikiPaths.for_root(project_root, wiki_dir=wiki_dir))
+        info = api.info(wiki_paths(project_root, wiki_dir=wiki_dir))
         capabilities = set(info.capabilities)
         wiki_mode = str(info.manifest.mode)
         warnings = [str(warning) for warning in info.warnings]
@@ -303,9 +316,7 @@ def curation_findings(api: Any, wiki_dir: Path, project_root: Path) -> tuple[dic
     """wiki-studio's ``findings`` for the whole wiki: the nonzero counts by kind, and each finding's kind with its
     first page (G2). Raises :class:`GateError` on any failure of the installed wiki-studio."""
     try:
-        from wiki_studio.paths import WikiPaths
-
-        result = api.findings(WikiPaths.for_root(project_root, wiki_dir=wiki_dir))
+        result = api.findings(wiki_paths(project_root, wiki_dir=wiki_dir))
         counts = {str(kind): int(count) for kind, count in result.counts.items() if int(count) > 0}
         examples = [(str(f.kind), str(f.pages[0]) if f.pages else "") for f in result.findings]
     except Exception as exc:  # any failure of the installed wiki-studio is reported, never raised raw
@@ -342,9 +353,7 @@ def review_pages(api: Any, wiki_dir: Path, project_root: Path) -> list[PageRevie
     :class:`GateError` on any failure of the installed wiki-studio.
     """
     try:
-        from wiki_studio.paths import WikiPaths
-
-        paths = WikiPaths.for_root(project_root, wiki_dir=wiki_dir)
+        paths = wiki_paths(project_root, wiki_dir=wiki_dir)
         reviews: list[PageReview] = []
         for state in api.review_state(paths):
             if state.state == SUPERSEDED_STATE:
@@ -376,9 +385,7 @@ def wiki_id(api: Any, wiki_dir: Path, project_root: Path) -> str | None:
     wiki-studio) raises :class:`GateError`, so the governed import stops instead of switching to another ledger.
     """
     try:
-        from wiki_studio.paths import WikiPaths
-
-        manifest = api.info(WikiPaths.for_root(project_root, wiki_dir=wiki_dir)).manifest
+        manifest = api.info(wiki_paths(project_root, wiki_dir=wiki_dir)).manifest
     except Exception as exc:  # any failure of the installed wiki-studio is reported, never raised raw
         logger.warning("wiki-studio could not read the manifest of %s: %s", wiki_dir, exc)
         raise GateError(f"wiki-studio could not read the wiki manifest: {exc}") from exc
@@ -453,8 +460,6 @@ def propose_and_promote(
     log_lines = [page.log_line for page in pages if page.log_line is not None]
     proposal: Path | None = None
     try:  # every wiki-studio call is inside the boundary, setup included, so the caller's cleanup always runs
-        from wiki_studio.paths import WikiPaths
-
         edits = [
             api.PageEdit(path=page.path, action="create", new_content=page.content, rationale=GATE_RATIONALE)
             for page in pages
@@ -474,7 +479,7 @@ def propose_and_promote(
                     path="log.md", action="append-log", new_content="\n".join(log_lines), rationale=GATE_RATIONALE
                 )
             )
-        paths = WikiPaths.for_root(project_root, wiki_dir=wiki_dir, proposals_dir=proposals_dir)
+        paths = wiki_paths(project_root, wiki_dir=wiki_dir, proposals_dir=proposals_dir)
         api.init(paths)
         proposal = api.propose(
             edits, paths, name=name, source="memkernel wiki_export", backend=GATE_BACKEND, assign_page_ids=True
