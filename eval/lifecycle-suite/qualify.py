@@ -120,7 +120,8 @@ def qualify_rot(receipts: list[dict[str, Any]], tasks: dict[str, str], runs: int
     """The rot groups' calibration (memkernel-0-20 FR-006, plan §3): ``tasks`` maps each rot task to its group.
 
     Raises ``ValueError`` unless the receipts are exactly the calibration's schedule (every task's allowed slots for
-    ``runs`` runs, rot.completeness) and none is a test arm's. A measured group's chain qualifies by rot.qualify_chain;
+    ``runs`` runs, rot.completeness), none is a test arm's, and every valid evaluation receipt was graded (an
+    ungraded one would otherwise count as failed). A measured group's chain qualifies by rot.qualify_chain;
     D9's lc-rot-resume chain is eligible, descriptively and outside the Holm family, by rot.resume_eligible.
     """
     for r in receipts:
@@ -128,6 +129,8 @@ def qualify_rot(receipts: list[dict[str, Any]], tasks: dict[str, str], runs: int
             raise ValueError(f"{r['chain_id']}: a {r['phase']} {r['group']} receipt is not a rot calibration receipt")
         if r.get("test_only"):
             raise ValueError(f"{r['chain_id']}: a test-only arm's receipt is never calibration evidence")
+        if r["valid"] and r["stage"] == "evaluation" and r.get("outcome") is None:  # else it would count as failed
+            raise ValueError(f"{r['chain_id']}: a valid evaluation receipt without an outcome was never graded")
     schedule = [
         (task, rot.slot_name(*slot)) for task, group in sorted(tasks.items())
         for slot in rot.allowed_slots("calibration", group)

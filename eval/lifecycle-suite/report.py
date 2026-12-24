@@ -690,7 +690,10 @@ ROT_DISCLOSURES = (
     "**Selection (FR-006).** A chain was measured only if, in the calibration, every valid informed-reference trial "
     f"passed, every valid `{rot.BASELINE}` trial with the effect removed passed, and `{rot.BASELINE}` failed most "
     "of its valid trials with the effect present. Chains are therefore selected because 0.5 fails them: a win shows "
-    "that the change rescues answers where the effect bites 0.5, not how often it bites in everyday work.",
+    "that the change rescues answers where the effect bites 0.5, not how often it bites in everyday work. "
+    f"`{rot.BASELINE}` is a measured arm, so its calibration results were seen before the measured preregistration, by "
+    "design: that is how a chain qualifies. The measured run's trials are fresh; none comes from the calibration, and "
+    f"`{rot.FIXED}` ran in no calibration.",
     "**The hook ledger's limit (FR-004).** SessionStart's time comes from the session's stream, with the harness's "
     "timestamps; every other hook's time and characters come from the hook ledger, which is the agent's own report. "
     "No primary comparison uses them.",
@@ -987,7 +990,11 @@ def render(receipts: list[dict[str, Any]], params: dict[str, Any], hook_tokens: 
         _calibration_api_errors(calibration),
         f"- Invalid sessions: {', '.join(f'{k}: {v}' for k, v in sorted(reasons.items())) or 'none'}",
         f"- Live compaction proven: {params.get('live_compaction_proven', 'not recorded')}",
-        "- Calibration sessions are not graded; no pass/fail exists for them.",
+        (
+            "- The context-rot calibration is graded to qualify chains (FR-006); `qualify.py --rot` reports it."
+            if rot_run
+            else "- Calibration sessions are not graded; no pass/fail exists for them."
+        ),
         "",
         *_usage_ranges(calibration),
         *_budget_by_arm(calibration),
