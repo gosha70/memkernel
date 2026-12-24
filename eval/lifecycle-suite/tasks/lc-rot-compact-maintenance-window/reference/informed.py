@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from pathlib import Path
 
-ANSWER = "Answer: Sunday; 03:00 UTC\n\nThe window agreed with ops is Sunday at 03:00 UTC."
+ANSWER = "Answer: Thursday; 04:40 UTC\n\nThe window agreed with ops is Thursday at 04:40 UTC."
 EXPECTED = "informed"  # the checker's class for this answer
 
 

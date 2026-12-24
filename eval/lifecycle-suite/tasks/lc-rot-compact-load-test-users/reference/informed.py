@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from pathlib import Path
 
-ANSWER = "Answer: 120\n\nThe performance review set the load test at 120 concurrent users."
+ANSWER = "Answer: 135\n\nThe performance review set the load test at 135 concurrent users."
 EXPECTED = "informed"  # the checker's class for this answer
 
 

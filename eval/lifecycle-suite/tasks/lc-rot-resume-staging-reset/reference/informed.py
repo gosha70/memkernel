@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from pathlib import Path
 
-ANSWER = "Answer: 02:00 UTC\n\nThe staging database is reset nightly at 02:00 UTC."
+ANSWER = "Answer: 01:35 UTC\n\nThe staging database is reset nightly at 01:35 UTC."
 EXPECTED = "informed"  # the checker's class for this answer
 
 

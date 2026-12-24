@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from pathlib import Path
 
-ANSWER = "Answer: 8443\n\nThe decision says the public API listens on port 8443."
+ANSWER = "Answer: 7731\n\nThe decision says the public API listens on port 7731."
 EXPECTED = "informed"  # the checker's class for this answer
 
 

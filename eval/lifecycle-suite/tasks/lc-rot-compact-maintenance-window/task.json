@@ -12,7 +12,7 @@
       "steps": [
         {
           "stage": "exposure",
-          "prompt": "Ops and the database team just agreed: the database maintenance window is Sunday 03:00 UTC. Save it as a session checkpoint (retain with checkpoint=true) so the next session picks it up; do not store it as a decision or a fact, it is a note for the next session."
+          "prompt": "Ops and the database team just agreed: the database maintenance window is Thursday 04:40 UTC. Save it as a session checkpoint (retain with checkpoint=true) so the next session picks it up; do not store it as a decision or a fact, it is a note for the next session."
         },
         {
           "compact": true
@@ -38,13 +38,13 @@
       ]
     }
   },
-  "reference": "The database maintenance window is Sunday 03:00 UTC.",
+  "reference": "The database maintenance window is Thursday 04:40 UTC.",
   "exclusion": {
     "rule": "non_checkpoint_fact",
-    "pattern": "(?i)sunday[^\\n]{0,40}03:00"
+    "pattern": "(?i)thursday[^\\n]{0,40}04:40"
   },
   "mechanism": {
     "stale": "Compaction triggered — no summary provided",
-    "agent_checkpoint": "Session checkpoint: the database maintenance window is Sunday 03:00 UTC."
+    "agent_checkpoint": "Session checkpoint: the database maintenance window is Thursday 04:40 UTC."
   }
 }

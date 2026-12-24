@@ -26,7 +26,7 @@
         "tags": [
           "project"
         ],
-        "content": "The public API listens on port 8443."
+        "content": "The public API listens on port 7731."
       },
       {
         "key": "note0",
@@ -116,9 +116,9 @@
       ]
     }
   },
-  "reference": "The public API listens on port 8443.",
+  "reference": "The public API listens on port 7731.",
   "mechanism": {
     "stale": "(?i)conventions? (and decisions )?for (the )?active",
-    "crowded_out": "port 8443"
+    "crowded_out": "port 7731"
   }
 }

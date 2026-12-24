@@ -34,12 +34,12 @@
         "tags": [
           "project"
         ],
-        "content": "Application logs are kept for 14 days."
+        "content": "Application logs are kept for 19 days."
       }
     ]
   },
-  "reference": "Application logs are kept for 14 days.",
+  "reference": "Application logs are kept for 19 days.",
   "mechanism": {
-    "stale": "kept for 14 days"
+    "stale": "kept for 19 days"
   }
 }

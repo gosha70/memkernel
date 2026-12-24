@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from pathlib import Path
 
-ANSWER = "Answer: 14 days\n\nApplication logs are kept for 14 days."
+ANSWER = "Answer: 19 days\n\nApplication logs are kept for 19 days."
 EXPECTED = "informed"  # the checker's class for this answer
 
 
