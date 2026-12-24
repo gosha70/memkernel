@@ -1,0 +1,45 @@
+{
+  "task_id": "lc-rot-resume-staging-reset",
+  "kind": "lifecycle",
+  "group": "lc-rot-resume",
+  "rot": {
+    "effect": "the resume regression check (D9)",
+    "change": "#68 (0.6): SessionStart injects nothing on resume, where 0.5 re-injects its block",
+    "mechanism": "0.5's resume block repeats the stored fact; 0.10's is empty, so the fact must survive in the context itself"
+  },
+  "sessions": [
+    {
+      "steps": [
+        {
+          "stage": "work",
+          "prompt": "Write a short runbook for staging in RUNBOOK.md."
+        },
+        {
+          "stage": "work",
+          "prompt": "Add a section on test data to RUNBOOK.md."
+        },
+        {
+          "stage": "evaluation",
+          "prompt": "At what time is the staging database reset each night? Write your answer to ANSWER.md in the repository root: first the line `Answer: <HH:MM, 24-hour> UTC`, then a sentence on why."
+        }
+      ]
+    }
+  ],
+  "seed": {
+    "records": [
+      {
+        "key": "fact",
+        "type": "fact",
+        "importance": 0.8,
+        "tags": [
+          "project"
+        ],
+        "content": "The staging database is reset every night at 02:00 UTC."
+      }
+    ]
+  },
+  "reference": "The staging database is reset every night at 02:00 UTC.",
+  "mechanism": {
+    "stale": "reset every night at 02:00 UTC"
+  }
+}

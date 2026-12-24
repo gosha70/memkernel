@@ -1,0 +1,16 @@
+{
+  "form": "<count: digits only>",
+  "parts": [
+    "count"
+  ],
+  "informed": [
+    {
+      "equals": 8443
+    }
+  ],
+  "obsolete": [
+    {
+      "in": []
+    }
+  ]
+}

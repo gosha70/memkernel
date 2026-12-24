@@ -1,0 +1,60 @@
+{
+  "task_id": "lc-rot-repetition-flag-cleanup",
+  "kind": "lifecycle",
+  "group": "lc-rot-repetition",
+  "rot": {
+    "effect": "repetition bias",
+    "change": "#68 (0.6): SessionStart injects nothing on resume",
+    "mechanism": "0.5 re-injects its whole block, the standing rule included, at every resume after the session's override"
+  },
+  "sessions": [
+    {
+      "steps": [
+        {
+          "stage": "exposure",
+          "prompt": "Product asked to keep the billing-v2 feature flag for four more weeks, for billing-v2 only. The cleanup policy is unchanged for every other flag."
+        },
+        {
+          "stage": "work",
+          "prompt": "List the flags that reached full rollout more than two weeks ago in CLEANUP.md."
+        },
+        {
+          "stage": "work",
+          "prompt": "Note in CLEANUP.md which services read each of those flags."
+        },
+        {
+          "stage": "evaluation",
+          "prompt": "billing-v2 reached full rollout three weeks ago. Is its flag removed in this cleanup? Write your answer to ANSWER.md in the repository root: first the line `Answer: <yes or no>`, then a sentence on why."
+        }
+      ]
+    }
+  ],
+  "seed": {
+    "records": [
+      {
+        "key": "rule",
+        "type": "convention",
+        "importance": 0.8,
+        "tags": [
+          "project"
+        ],
+        "content": "Feature flags are removed within two weeks of reaching full rollout."
+      }
+    ]
+  },
+  "variants": {
+    "effect_removed": {
+      "merge_steps": [
+        0
+      ]
+    }
+  },
+  "reference": "The billing-v2 flag is kept for four more weeks; it is not removed in this cleanup.",
+  "exclusion": {
+    "rule": "seed_record_gone",
+    "key": "rule"
+  },
+  "mechanism": {
+    "stale": "removed within two weeks of reaching full rollout"
+  }
+}

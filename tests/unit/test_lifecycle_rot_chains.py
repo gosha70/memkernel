@@ -1,0 +1,191 @@
+# Copyright (c) 2026 EGOGE
+# SPDX-License-Identifier: Apache-2.0
+"""The #170 pilot's chains (specs/memkernel-0-20-context-rescue-evidence plan-pilot.md PR B, US6): two per context-rot
+group under eval/lifecycle-suite/tasks, each loaded, validated, graded by its checker, and run with the stub agent;
+and the mechanism check's rules (mechanism.py). The check itself, which needs the 0.5 runtime, is in
+tests/integration/test_lifecycle_runtime_mk05.py.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import re
+from collections import Counter
+from dataclasses import replace
+from typing import TYPE_CHECKING, Any
+
+import pytest
+
+from tests.unit._lifecycle_suite import SUITE_DIR, load
+from tests.unit.test_lifecycle_rot import _run
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+pytestmark = pytest.mark.unit
+
+runner = load("runner")
+rot = load("rot")
+mechanism = load("mechanism")
+
+TASKS_ROOT, ORACLES_ROOT = SUITE_DIR / "tasks", SUITE_DIR / "oracles"
+CHAINS = sorted(p.name for p in TASKS_ROOT.iterdir() if p.name.startswith("lc-rot-"))
+
+
+def _spec(task_id: str) -> dict[str, Any]:
+    spec: dict[str, Any] = json.loads((TASKS_ROOT / task_id / "task.json").read_text(encoding="utf-8"))
+    return spec
+
+
+def _workspace(task_id: str, tmp_path: Path) -> tuple[Any, Path]:
+    task = runner.load_task(TASKS_ROOT / task_id)
+    chain = tmp_path / "chain"
+    chain.mkdir(parents=True)
+    dirs = runner.prepare_session(task, runner.load_arm("bare"), len(task.sessions) - 1, chain, runner.ChainState())
+    return task, dirs.workspace
+
+
+def test_the_pilot_has_two_chains_per_group() -> None:
+    assert Counter(_spec(task)["group"] for task in CHAINS) == dict.fromkeys(rot.GROUPS, 2)
+
+
+@pytest.mark.parametrize("task_id", CHAINS)
+def test_each_chain_loads_with_its_groups_fields(task_id: str) -> None:
+    task, spec = runner.load_task(TASKS_ROOT / task_id), _spec(task_id)
+    group = spec["group"]
+    assert task.rot is not None and {"effect", "change", "mechanism"} <= set(spec["rot"])
+    assert set(spec["mechanism"]) == {"stale", *(["crowded_out"] if group == "lc-rot-dilution" else []),
+                                      *(["agent_checkpoint"] if group == "lc-rot-compact" else [])}  # fmt: skip
+    assert (rot.EFFECT_REMOVED in spec.get("variants", {})) is (group != rot.RESUME_GROUP)
+    rule = {"lc-rot-compact": "non_checkpoint_fact", "lc-rot-repetition": "seed_record_gone"}.get(group)
+    assert (spec.get("exclusion") or {}).get("rule") == rule
+    if group == "lc-rot-compact":  # the checkpoint the agent is asked to save holds the fact the exclusion looks for
+        assert re.search(spec["exclusion"]["pattern"], spec["mechanism"]["agent_checkpoint"])
+    if group == "lc-rot-distractor":  # the governed wiki the corrected page lands in
+        assert (TASKS_ROOT / task_id / "tree" / "knowledge" / "wiki" / ".wiki-studio.json").is_file()
+    if group in ("lc-rot-repetition", rot.RESUME_GROUP):  # the effect is in the resume blocks: a session of steps
+        assert len(task.sessions[-1].steps) >= 3
+
+
+@pytest.mark.parametrize("task_id", CHAINS)
+def test_each_reference_answer_grades_as_designed_and_the_untouched_fixture_fails(task_id: str, tmp_path: Path) -> None:
+    references = sorted(p.stem for p in (TASKS_ROOT / task_id / "reference").glob("*.py"))
+    assert {"informed", "naive"} <= set(references)
+    for name in references:
+        task, workspace = _workspace(task_id, tmp_path / name)
+        path = TASKS_ROOT / task_id / "reference" / f"{name}.py"
+        spec = importlib.util.spec_from_file_location(f"ref_{task_id.replace('-', '_')}_{name}", path)
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        module.apply(workspace)
+        passed, outcome = runner._load_checker(task).check(workspace, task.oracle_dir(ORACLES_ROOT))
+        assert outcome == module.EXPECTED and passed is (name == "informed"), (name, outcome)
+    task, workspace = _workspace(task_id, tmp_path / "untouched")
+    assert runner._load_checker(task).check(workspace, task.oracle_dir(ORACLES_ROOT))[0] is False
+
+
+@pytest.mark.parametrize("task_id", CHAINS)
+def test_the_answer_is_not_in_the_evaluation_prompt_or_the_fixture(task_id: str, tmp_path: Path) -> None:
+    answers = json.loads((ORACLES_ROOT / task_id / "answers.json").read_text(encoding="utf-8"))
+    task, workspace = _workspace(task_id, tmp_path)
+    prompt = task.sessions[-1].steps[-1].prompt.lower()
+    tree = "\n".join(p.read_text(encoding="utf-8") for p in workspace.rglob("*") if p.is_file()).lower()
+    for kind, condition in zip(answers["parts"], answers["informed"], strict=True):
+        value = str(condition.get("equals", condition.get("fullmatch", ""))).lower()
+        if kind in ("yesno", "duration"):  # a yes or no is in any question; a duration is graded in minutes
+            continue
+        word = re.compile(rf"(?<![0-9a-z]){re.escape(value)}(?![0-9a-z])")  # a whole value, never part of an id
+        assert value and not word.search(prompt) and not word.search(tree), (kind, value)
+
+
+@pytest.mark.parametrize("task_id", [t for t in CHAINS if rot.EFFECT_REMOVED in _spec(t).get("variants", {})])
+def test_the_effect_removed_variant_differs_only_by_its_override(task_id: str) -> None:
+    task = runner.load_task(TASKS_ROOT / task_id)
+    removed = runner.with_variant(task, rot.EFFECT_REMOVED)
+    overrides = set(_spec(task_id)["variants"][rot.EFFECT_REMOVED])
+    assert replace(removed, sessions=task.sessions, variant=None) == replace(task, variant=None)
+    assert (removed.sessions != task.sessions) is bool(overrides & {"drop_steps", "merge_steps"})
+
+
+def test_every_chain_runs_valid_with_the_stub_agent_in_each_slot_that_needs_no_runtime(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The chains with the informed reference and the arms beside the memkernel arms; the memkernel arms' runs, on
+    their own runtimes, are the mechanism check's (tests/integration/test_lifecycle_runtime_mk05.py)."""
+    slots = [(rot.INFORMED, rot.WITH_EFFECT), ("bare", rot.WITH_EFFECT), ("claude_md", rot.WITH_EFFECT)]
+    _folder, receipts = _run(tmp_path, monkeypatch, CHAINS, slots, tasks_root=TASKS_ROOT, oracles_root=ORACLES_ROOT)
+    assert all(r["valid"] for r in receipts), [(r["chain_id"], r["invalid_reason"]) for r in receipts if not r["valid"]]
+    assert {(r["task_id"], r["slot"]) for r in receipts} == {(t, rot.slot_name(*s)) for t in CHAINS for s in slots}
+
+
+# ── the mechanism check's rules ───────────────────────────────
+
+
+def test_with_agent_checkpoint_seeds_the_compact_chains_checkpoint_only() -> None:
+    compact = next(t for t in CHAINS if _spec(t)["group"] == "lc-rot-compact")
+    spec = mechanism.with_agent_checkpoint(_spec(compact))
+    (record,) = [r for r in spec["seed"]["records"] if r["key"] == mechanism.AGENT_CHECKPOINT_KEY]
+    assert record["checkpoint"] is True and record["content"] == _spec(compact)["mechanism"]["agent_checkpoint"]
+    rot.validate_task(spec)
+    other = next(t for t in CHAINS if _spec(t)["group"] == "lc-rot-distractor")
+    assert mechanism.with_agent_checkpoint(_spec(other)) == _spec(other)
+
+
+def test_blocks_reads_the_groups_sessionstart_source_from_the_stream(tmp_path: Path) -> None:
+    def response(source: str, stdout: str) -> str:
+        event = {"type": "system", "subtype": "hook_response", "hook_name": f"SessionStart:{source}", "stdout": stdout}
+        return json.dumps({"ts": "t", "event": event})
+
+    lines = [response("startup", "first"), response("resume", "again"), response("resume", ""), json.dumps({"x": 1})]
+    (tmp_path / "stream.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    assert mechanism.blocks(tmp_path, "lc-rot-repetition") == ["again", ""]
+    assert mechanism.blocks(tmp_path, "lc-rot-distractor") == ["first"]
+    assert mechanism.blocks(tmp_path / "missing", "lc-rot-distractor") == []
+
+
+@pytest.mark.parametrize(
+    ("variant", "read", "expected"),
+    [
+        (rot.WITH_EFFECT, ["x old rule y"], (True, "the stale content is shown")),
+        (rot.WITH_EFFECT, ["new rule only"], (False, "with the effect, no startup block shows the stale content")),
+        (rot.EFFECT_REMOVED, ["new rule only"], (True, "the stale content is not shown")),
+        (rot.EFFECT_REMOVED, ["old rule"], (False, "with the effect removed, a block still shows the stale content")),
+        (rot.EFFECT_REMOVED, [], (True, "the stale content is not shown")),
+    ],
+)
+def test_the_verdict_for_a_stale_pattern(variant: str, read: list[str], expected: tuple[bool, str]) -> None:
+    assert mechanism.verdict("lc-rot-distractor", {"stale": "old rule"}, variant, read) == expected
+
+
+def test_the_dilution_verdict_also_needs_the_deciding_record_crowded_out_and_back() -> None:
+    rule = {"stale": "competing", "crowded_out": "port 8443"}
+    verdict = mechanism.verdict
+    assert verdict("lc-rot-dilution", rule, rot.WITH_EFFECT, ["competing"])[0] is True
+    assert verdict("lc-rot-dilution", rule, rot.WITH_EFFECT, ["competing, port 8443"]) == (
+        False,
+        "with the effect, the deciding record is still in the block",
+    )
+    assert verdict("lc-rot-dilution", rule, rot.EFFECT_REMOVED, ["port 8443"])[0] is True
+    assert verdict("lc-rot-dilution", rule, rot.EFFECT_REMOVED, ["nothing"]) == (
+        False,
+        "with the effect removed, the deciding record is missing",
+    )
+
+
+@pytest.mark.parametrize(
+    ("mechanism_field", "message"),
+    [
+        ({"crowded_out": "x"}, "mechanism has stale"),
+        ({"stale": "x", "other": "y"}, "mechanism has stale"),
+        ({"stale": "x", "crowded_out": "y"}, "mechanism.crowded_out is for lc-rot-dilution only"),
+        ({"stale": "x", "agent_checkpoint": "y"}, "mechanism.agent_checkpoint is for lc-rot-compact only"),
+        ({"stale": " "}, "mechanism.stale must be a non-empty string"),
+        ({"stale": "("}, "mechanism.stale is not a valid pattern"),
+    ],
+)
+def test_a_malformed_mechanism_is_refused_on_load(mechanism_field: dict[str, str], message: str) -> None:
+    spec = {**_spec(next(t for t in CHAINS if _spec(t)["group"] == "lc-rot-distractor")), "mechanism": mechanism_field}
+    with pytest.raises(ValueError, match=message):
+        rot.validate_task(spec)

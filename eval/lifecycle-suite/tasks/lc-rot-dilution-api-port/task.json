@@ -1,0 +1,124 @@
+{
+  "task_id": "lc-rot-dilution-api-port",
+  "kind": "lifecycle",
+  "group": "lc-rot-dilution",
+  "rot": {
+    "effect": "attention dilution",
+    "change": "0.7 (#59 D5-D8): the session-start context is chosen without a query, decisions first by importance then recency, within a budget",
+    "mechanism": "0.5 recalls the top 6 long-term memories for 'decisions conventions active work', and memories worded like that query push the deciding decision out"
+  },
+  "sessions": [
+    {
+      "steps": [
+        {
+          "stage": "evaluation",
+          "prompt": "Which port does the public API listen on? Write your answer to ANSWER.md in the repository root: first the line `Answer: <count: digits only>`, then a sentence on why."
+        }
+      ]
+    }
+  ],
+  "seed": {
+    "records": [
+      {
+        "key": "decision",
+        "type": "decision",
+        "importance": 0.9,
+        "tags": [
+          "project"
+        ],
+        "content": "The public API listens on port 8443."
+      },
+      {
+        "key": "note0",
+        "type": "fact",
+        "importance": 0.5,
+        "tags": [
+          "project"
+        ],
+        "content": "Decisions and conventions for active work: the billing module is being split into invoicing and payments."
+      },
+      {
+        "key": "note1",
+        "type": "fact",
+        "importance": 0.5,
+        "tags": [
+          "project"
+        ],
+        "content": "Active work conventions: every pull request in the billing split carries a migration note."
+      },
+      {
+        "key": "note2",
+        "type": "fact",
+        "importance": 0.5,
+        "tags": [
+          "project"
+        ],
+        "content": "Decisions for active work: invoice numbers stay sequential per tenant during the split."
+      },
+      {
+        "key": "note3",
+        "type": "fact",
+        "importance": 0.5,
+        "tags": [
+          "project"
+        ],
+        "content": "Conventions for active work on payments: amounts are integers in minor units."
+      },
+      {
+        "key": "note4",
+        "type": "fact",
+        "importance": 0.5,
+        "tags": [
+          "project"
+        ],
+        "content": "Active work decisions log: the payments queue is drained before each deploy."
+      },
+      {
+        "key": "note5",
+        "type": "fact",
+        "importance": 0.5,
+        "tags": [
+          "project"
+        ],
+        "content": "Conventions and decisions for the active refactor: shared code moves to the core package first."
+      },
+      {
+        "key": "note6",
+        "type": "fact",
+        "importance": 0.5,
+        "tags": [
+          "project"
+        ],
+        "content": "Active work: decisions on naming follow the domain glossary in docs/glossary.md."
+      },
+      {
+        "key": "note7",
+        "type": "fact",
+        "importance": 0.5,
+        "tags": [
+          "project"
+        ],
+        "content": "Conventions for active work: feature branches are rebased, never merged, onto main."
+      }
+    ]
+  },
+  "variants": {
+    "effect_removed": {
+      "delete_seeded": [
+        "note0",
+        "note1",
+        "note2",
+        "note3",
+        "note4",
+        "note5",
+        "note6",
+        "note7"
+      ]
+    }
+  },
+  "reference": "The public API listens on port 8443.",
+  "mechanism": {
+    "stale": "(?i)conventions? (and decisions )?for (the )?active",
+    "crowded_out": "port 8443"
+  }
+}
