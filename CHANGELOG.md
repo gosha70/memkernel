@@ -221,6 +221,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **The wiki bridge works with wiki-studio 0.11.0** (#205). wiki-studio 0.11.0's `WikiPaths.for_root` reads
+  `WIKI_STUDIO_SIMILAR_PAGES`, and a value other than `on` or `off` made every bridge call fail: an export wrote
+  nothing. Where the installed wiki-studio takes `similar_pages` (0.11.0 and later), the bridge now passes
+  `similar_pages=False`, so the variable is never read and `propose` skips the similar-pages ranking, a hint the
+  bridge never reads since it promotes right after proposing. Earlier versions are called as before. The curation
+  debt section ranks 0.11.0's two new findings kinds after the conflict kinds and before `stale-claim`:
+  `source-revision-changed`, then `source-not-at-revision`. Before, they sorted last, by name.
 - **A context-rot calibration is graded** (#170, pilot PR A; specs/memkernel-0-20-context-rescue-evidence
   plan-pilot.md). The runner graded a calibration only for lc-correct, so a rot calibration's receipts carried no
   outcome and `qualify.py --rot` would have dropped every chain. The rot groups' calibration (`informed_rot`, and

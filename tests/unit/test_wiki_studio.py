@@ -27,6 +27,7 @@ from memkernel.wiki.studio import (
     gate_available,
     lint_wiki,
     load_studio,
+    wiki_paths,
 )
 from memkernel.wiki.sync import WikiExporter
 from tests.unit.test_wiki import _service, studio_api
@@ -79,6 +80,39 @@ def test_export_reports_lint_and_health_with_the_extra(tmp_path: Path) -> None:
     assert {item.kind for item in report.lint.health} <= {"weak-orphan"}
     for item in report.lint.health:  # wiki-studio's HealthFinding shape, field for field
         assert item.severity and isinstance(item.pages, list) and item.pages and item.description
+
+
+def test_a_mistyped_similar_pages_variable_does_not_fail_lint_on_export(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#205: wiki-studio 0.11.0's ``for_root`` reads ``WIKI_STUDIO_SIMILAR_PAGES`` and raises on a value other than
+    on or off. The bridge passes ``similar_pages=False`` where ``for_root`` takes it, so the variable is never read;
+    the lock's 0.7.0 reads no such variable. The "wiki-studio latest" job runs this on the newest release."""
+    studio_api()
+    monkeypatch.setenv("WIKI_STUDIO_SIMILAR_PAGES", "of")
+    report = _export_three(tmp_path / "knowledge" / "wiki", tmp_path).export()
+
+    assert isinstance(report.lint, LintSummary) and report.lint.violations == []
+
+
+def test_wiki_paths_passes_similar_pages_false_only_where_for_root_takes_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#205: ``similar_pages`` first appears in wiki-studio 0.11.0; an earlier ``for_root`` would refuse it."""
+    from wiki_studio.paths import WikiPaths
+
+    seen: list[dict[str, object]] = []
+
+    def newer(root: Path, *, wiki_dir: Path | None = None, similar_pages: bool | None = None) -> str:
+        seen.append({"wiki_dir": wiki_dir, "similar_pages": similar_pages})
+        return "paths"
+
+    def older(root: Path, *, wiki_dir: Path | None = None) -> str:
+        seen.append({"wiki_dir": wiki_dir})
+        return "paths"
+
+    for for_root in (newer, older):
+        monkeypatch.setattr(WikiPaths, "for_root", staticmethod(for_root))
+        assert wiki_paths(Path("root"), wiki_dir=Path("wiki")) == "paths"
+    assert seen == [{"wiki_dir": Path("wiki"), "similar_pages": False}, {"wiki_dir": Path("wiki")}]
 
 
 def test_export_without_the_extra_writes_the_same_files_and_is_silent(

@@ -102,6 +102,28 @@ def test_conflict_kinds_rank_after_review_kinds_and_before_stale_claims(
     assert collected["examples"] == [("unapproved", "d.md"), ("open-conflict", "c.md"), ("conflict-one-sided", "e.md")]
 
 
+def test_revision_kinds_rank_after_conflict_kinds_and_before_stale_claims(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#205: wiki-studio 0.11.0's two revision kinds follow the conflict kinds, the change itself before the broken
+    citation, and come before stale-claim."""
+    order = ["unapproved", "conflict-dangling", "source-revision-changed", "source-not-at-revision", "stale-claim"]
+    counts = {"stale-claim": 5, "source-not-at-revision": 4, "source-revision-changed": 3}
+    counts |= {"conflict-dangling": 2, "unapproved": 1}
+    findings = [("stale-claim", "a.md"), ("source-not-at-revision", "b.md"), ("source-revision-changed", "c.md")]
+    findings += [("conflict-dangling", "d.md")]
+
+    collected = _collect_with(tmp_path, monkeypatch, counts, findings)
+    rendered = curation._render(collected)
+
+    assert rendered[2] == ", ".join(f"{kind} {counts[kind]}" for kind in order)
+    assert collected["examples"] == [
+        ("conflict-dangling", "d.md"),
+        ("source-revision-changed", "c.md"),
+        ("source-not-at-revision", "b.md"),
+    ]
+
+
 @pytest.mark.parametrize("over", [{"wiki_dir": ""}, {"wiki_mode": "ungated"}])
 def test_no_wiki_or_ungated_starts_no_child(over: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
     def never(*args: object) -> dict[str, object]:
