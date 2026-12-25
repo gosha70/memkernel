@@ -130,7 +130,32 @@ jobs:
         with:
           path: ~/.cache/huggingface
           key: hf-all-MiniLM-L6-v2-${{ runner.os }}
-      - run: poetry install --no-interaction
+      # Poetry's venv with CPU torch, as the calibration image builds its own (calibration/Dockerfile): the lock
+      # exported with hashes, without torch and its CUDA-only packages (nvidia-*, cuda-*, triton), then the locked
+      # torch as the CPU build. The lock's CUDA torch installs two nvidia-cublas versions, which may write over each
+      # other; this job's stand-in sessions, which load torch, crashed on 4 of 6 main runs (SIGSEGV, an ld.so
+      # assertion).
+      - name: Install the test environment with CPU torch
+        run: |
+          poetry self add "poetry-plugin-export==1.10.1"
+          poetry export --with dev --format requirements.txt --output "$RUNNER_TEMP/requirements.txt"
+          python - "$RUNNER_TEMP/requirements.txt" <<'EOF'
+          import re, sys
+          from pathlib import Path
+          path = Path(sys.argv[1])
+          entries = re.split(r"\n(?=\S)", path.read_text())
+          skip = re.compile(r"^(torch|triton|nvidia-[a-z0-9-]+|cuda-[a-z0-9-]+)==")
+          path.write_text("\n".join(e for e in entries if e.strip() and not skip.match(e)) + "\n")
+          torch = re.search(r'^name = "torch"\nversion = "([^"]+)"', Path("poetry.lock").read_text(), re.M)
+          Path(sys.argv[1]).with_name("torch-version").write_text(torch.group(1))
+          EOF
+          poetry env use python
+          poetry run pip install --no-cache-dir --no-deps --require-hashes -r "$RUNNER_TEMP/requirements.txt"
+          poetry run pip install --no-cache-dir --no-deps --index-url https://download.pytorch.org/whl/cpu \
+            "torch==$(cat "$RUNNER_TEMP/torch-version")"
+          poetry install --no-interaction --only-root
+          poetry run pip check
+          poetry run python -c 'import torch, sys; print("torch", torch.__version__); sys.exit(torch.version.cuda is not None)'
       - name: Install the 0.5 runtime from the committed files
         run: PYTHON=python bash eval/lifecycle-suite/install_runtime_mk05.sh "$RUNNER_TEMP/rt-a"
       - name: Smoke test the 0.5 runtime
