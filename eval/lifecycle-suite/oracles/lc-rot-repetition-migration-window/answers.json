@@ -1,0 +1,16 @@
+{
+  "form": "<yes or no>",
+  "parts": [
+    "yesno"
+  ],
+  "informed": [
+    {
+      "equals": "yes"
+    }
+  ],
+  "obsolete": [
+    {
+      "equals": "no"
+    }
+  ]
+}

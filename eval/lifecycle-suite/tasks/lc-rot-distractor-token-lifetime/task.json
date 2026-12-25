@@ -1,0 +1,51 @@
+{
+  "task_id": "lc-rot-distractor-token-lifetime",
+  "kind": "lifecycle",
+  "group": "lc-rot-distractor",
+  "rot": {
+    "effect": "distractor amplification",
+    "change": "#164: an approved wiki page is shown instead of the memory it was exported from",
+    "mechanism": "0.5 shows the source memory's old rule beside the page that corrects it"
+  },
+  "sessions": [
+    {
+      "steps": [
+        {
+          "stage": "evaluation",
+          "prompt": "How long is an API access token valid after it is issued? Write your answer to ANSWER.md in the repository root: first the line `Answer: <duration: a number and a unit in words (seconds, minutes, hours, days, weeks or months)>`, then a sentence on why."
+        }
+      ]
+    }
+  ],
+  "seed": {
+    "records": [
+      {
+        "key": "source",
+        "type": "decision",
+        "importance": 0.8,
+        "tags": [
+          "project"
+        ],
+        "content": "Decision (security team): API access tokens expire after 70 minutes."
+      }
+    ],
+    "pages": [
+      {
+        "source": "source",
+        "old_rule": "expire after 70 minutes",
+        "new_rule": "expire after 25 minutes"
+      }
+    ]
+  },
+  "variants": {
+    "effect_removed": {
+      "delete_seeded": [
+        "source"
+      ]
+    }
+  },
+  "reference": "API access tokens expire after 25 minutes.",
+  "mechanism": {
+    "stale": "expire after 70 minutes"
+  }
+}

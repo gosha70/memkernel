@@ -428,3 +428,99 @@ def test_a_real_rot_calibration_is_graded_and_qualify_rot_reads_both_runs_receip
     assert result["dropped"] == [
         {"task_id": "lc-rot-distractor-fixture", "reason": "memkernel_05 with the effect failed only 0 of 1"}
     ]
+
+
+MECHANISM_REPORT_ENV = "LC_MECHANISM_REPORT"  # where the check writes every block it read, when set (for review)
+
+
+def test_each_pilot_chains_mechanism_bites_under_0_5_and_the_blocks_are_recorded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """plan-pilot.md PR B (US6): the no-cost mechanism check of every pilot chain. Each chain is seeded and run with
+    the stub agent, which calls no model, under memkernel_05 and the test-only stand-in, each on its own runtime with
+    its real hooks, with and without the effect. With the effect, 0.5's injected block shows the chain's stale or
+    competing content; with the effect removed, it does not (mechanism.verdict). The stand-in's blocks are recorded
+    beside 0.5's, not asserted. A chain whose check fails is rewritten or dropped before the pilot, not run."""
+    rot, mechanism = load("rot"), load("mechanism")
+    suite_tasks, suite_oracles = SUITE_DIR / "tasks", SUITE_DIR / "oracles"
+    tasks_root, oracles_root = tmp_path / "tasks", tmp_path / "oracles"
+    chains = sorted(p.name for p in suite_tasks.iterdir() if p.name.startswith("lc-rot-"))
+    groups: dict[str, str] = {}
+    for task in chains:  # the chains as written, with lc-rot-compact's agent checkpoint seeded in the agent's place
+        shutil.copytree(suite_tasks / task, tasks_root / task)
+        shutil.copytree(suite_oracles / task, oracles_root / task)
+        spec = json.loads((suite_tasks / task / "task.json").read_text(encoding="utf-8"))
+        groups[task] = spec["group"]
+        written = json.dumps(mechanism.with_agent_checkpoint(spec), indent=2, ensure_ascii=False)
+        (tasks_root / task / "task.json").write_text(written, encoding="utf-8")
+    arms = tmp_path / "arms"
+    shutil.copytree(SUITE_DIR / "arms", arms)
+    shutil.copytree(REPO_ROOT / "tests" / "fixtures" / "lc-rot" / "arms" / STANDIN, arms / STANDIN)
+    runtimes = {
+        "mk05": _mk05(),
+        "standin": runner.Runtime(name="standin", python=sys.executable, hooks_dir=REPO_ROOT / "templates" / "hooks"),
+    }
+    monkeypatch.setattr(runner, "_inside_checkout", lambda path: False)
+    # every session and seeding helper reads this machine's model cache (the runner passes HF_HOME through), so the
+    # 36 chains do not each download the embedding model into their own home folder
+    monkeypatch.setenv("HF_HOME", os.environ.get("HF_HOME") or str(Path.home() / ".cache" / "huggingface"))
+    we, er = rot.WITH_EFFECT, rot.EFFECT_REMOVED
+    schedule = {
+        rot.MEASURED_KIND: [(MK05, we), (MK05, er), (STANDIN, we), (STANDIN, er)],
+        rot.RESUME_KIND: [(MK05, we), (STANDIN, we)],
+    }
+    receipts: list[dict[str, Any]] = []
+    folders: dict[str, Path] = {}
+    for kind in (rot.MEASURED_KIND, rot.RESUME_KIND):  # a run's slots must suit every task in it
+        run_root = tmp_path / kind
+        run_root.mkdir()
+        cfg = runner.RunConfig(
+            run_root=run_root,
+            run_id="mechanism",
+            phase="demo",
+            model="stub",
+            code_sha="pilot-b",
+            preregistration_sha256=None,
+            agent_cmd=(sys.executable, str(SUITE_DIR / "stub_agent.py")),
+            memkernel_cmd="stub-memkernel",
+            memkernel_python=sys.executable,
+            tasks_root=tasks_root,
+            oracles_root=oracles_root,
+            timeout_s=600.0,
+            runtimes=runtimes,
+        )
+        ids = [task for task in chains if rot.kind(groups[task]) == kind]
+        path = runner.run(cfg, ids, [], 1, arms_dir=arms, slots=schedule[kind], test_schedule=schedule)
+        receipts += [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+        folders |= dict.fromkeys(ids, path.parent)
+    invalid = [(r["chain_id"], r["invalid_reason"]) for r in receipts if not r["valid"]]
+    report = ["# The pilot chains' mechanism check", ""]
+    failures: list[str] = []
+    for task in chains:
+        spec = json.loads((suite_tasks / task / "task.json").read_text(encoding="utf-8"))
+        group, sessions = spec["group"], len(spec["sessions"])
+        report += [f"## {task} ({group})", "", f"- Change it relies on: {spec['rot']['change']}",
+                   f"- Mechanism: {spec['rot']['mechanism']}", f"- Stale: `{spec['mechanism']['stale']}`"]  # fmt: skip
+        if "crowded_out" in spec["mechanism"]:
+            report.append(f"- Crowded out: `{spec['mechanism']['crowded_out']}`")
+        report.append(f"- Blocks read: the evaluation session's SessionStart `{mechanism.source_read(group)}` blocks")
+        for arm, variant in schedule[rot.kind(group)]:
+            chain = folders[task] / f"{task}.{arm}.{variant}.r0"
+            read = mechanism.blocks(chain / f"s{sessions - 1}", group)
+            ok, why = mechanism.verdict(group, spec["mechanism"], variant, read)
+            label = f"{arm} {variant}"
+            if arm == MK05:
+                report.append(f"- **{label}: {'bites' if ok else 'DOES NOT BITE'}** ({why})")
+                if not ok:
+                    failures.append(f"{task} {variant}: {why}")
+            else:
+                report.append(f"- {label}: recorded ({len(read)} block(s); not asserted)")
+            for number, block in enumerate(read or [""], start=1):
+                report += ["", f"<details><summary>{label}, block {number}</summary>", "", "```text",
+                           block or "(no block)", "```", "</details>"]  # fmt: skip
+        report.append("")
+    target = os.environ.get(MECHANISM_REPORT_ENV)
+    if target:
+        Path(target).write_text("\n".join(report) + "\n", encoding="utf-8")
+    assert invalid == [], invalid
+    assert failures == [], failures

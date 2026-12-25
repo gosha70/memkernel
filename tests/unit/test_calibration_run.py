@@ -227,9 +227,12 @@ def _measure_setup(tmp_path: Path, *, preregistered_limit: float = 150, runs: in
         "sys.exit(0)\n",
         encoding="utf-8",
     )
-    # the 0.5 preregistration's task set: its four groups (lc-correct is memkernel-0-16's, preregistered on its own)
+    # the 0.5 preregistration's task set: its four groups (lc-correct is memkernel-0-16's, preregistered on its own,
+    # and the context-rot chains memkernel-0-20's)
     tasks = sorted(
-        p.name for p in (SUITE_DIR / "tasks").iterdir() if p.is_dir() and not p.name.startswith("lc-correct-")
+        p.name
+        for p in (SUITE_DIR / "tasks").iterdir()
+        if p.is_dir() and not p.name.startswith(("lc-correct-", "lc-rot-"))
     )
     parameters = {
         "model": "claude-sonnet-5-5",
