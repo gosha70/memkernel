@@ -27,6 +27,14 @@
 # which open files the agent wrote; their copies are in /opt/agent-tools too.
 # `run.sh demo` checks all of it: the probe, the real memkernel hooks as `agent`, the
 # grader's uid, and that no process the probe left behind survives its session.
+#
+# The memkernel_05 runtime (memkernel-0-20 FR-002, the #170 pilot): memkernel 0.5.0rc1 at 641a508 in
+# /opt/mk05, laid out as install_runtime_mk05.sh lays it out. build.sh stages its pinned files from the
+# pinned commit (this tree has no history) as the mk05 build context; the installer checks each against
+# arms/memkernel_05/config.frozen.json again and installs the venv only from them, with torch as the CPU
+# build (requirements-torch-cpu.txt). Its hooks are readable by `agent`, its venv by `agent` and
+# `grader` (the seeding runs as `grader`, on this interpreter); `run.sh demo` checks its pin, its hooks
+# as `agent`, and a stub rot chain seeded as `grader`.
 ARG PYTHON_IMAGE=python:3.11-slim@sha256:0dd364ba7e10242f07755449e3a3d0e35f9efd987952737b90def6709ab0c5ce
 
 FROM ${PYTHON_IMAGE} AS lock
@@ -55,6 +63,7 @@ ARG WIKI_STUDIO_VERSION=0.4.1
 ARG GOVERNED_WIKI_STUDIO_VERSION=0.10.0
 ARG EMBEDDING_MODEL=all-MiniLM-L6-v2
 ARG EMBEDDING_MODEL_REVISION=1110a243fdf4706b3f48f1d95db1a4f5529b4d41
+ARG MK05_VERSION=0.5.0rc1
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends nodejs npm git curl ca-certificates procps \
@@ -64,6 +73,7 @@ RUN apt-get update \
 
 COPY --from=lock /lock/requirements.txt /lock/torch-version /opt/lock/
 COPY . /opt/memkernel
+COPY --from=mk05 . /opt/mk05/
 RUN python -m venv /opt/mk-venv \
  && /opt/mk-venv/bin/pip install --no-cache-dir --no-deps --require-hashes -r /opt/lock/requirements.txt \
  && /opt/mk-venv/bin/pip install --no-cache-dir --no-deps --index-url https://download.pytorch.org/whl/cpu \
@@ -74,6 +84,7 @@ RUN python -m venv /opt/mk-venv \
  && test "$(/opt/mk-venv/bin/python -c 'import importlib.metadata as m; print(m.version("wiki-studio"))')" \
       = "${GOVERNED_WIKI_STUDIO_VERSION}" \
  && /opt/mk-venv/bin/pip check \
+ && /opt/mk-venv/bin/python -c 'import torch, sys; sys.exit(0 if torch.version.cuda is None else 1)' \
  && python -m venv /opt/ws-venv \
  && /opt/ws-venv/bin/pip install --no-cache-dir --no-deps --require-hashes \
       -r /opt/memkernel/eval/lifecycle-suite/arms/wiki_studio/requirements.txt \
@@ -90,6 +101,13 @@ RUN python -m venv /opt/mk-venv \
       || { echo "the Hub served ${EMBEDDING_MODEL} revision $cached, not the pinned ${EMBEDDING_MODEL_REVISION}" >&2; exit 1; }; } \
  && HF_HOME=/opt/cache/huggingface HF_HUB_OFFLINE=1 /opt/mk-venv/bin/python -c \
       "from sentence_transformers import SentenceTransformer; SentenceTransformer('${EMBEDDING_MODEL}')" \
+ && cd /opt/memkernel && bash eval/lifecycle-suite/install_runtime_mk05.sh /opt/mk05 --from-files && cd / \
+ && /opt/mk05/venv/bin/pip check \
+ && test "$(/opt/mk05/venv/bin/python -I -c 'import importlib.metadata as m; print(m.version("memkernel"))')" \
+      = "${MK05_VERSION}" \
+ && /opt/mk05/venv/bin/python -I -c 'import torch, sys; sys.exit(0 if torch.version.cuda is None else 1)' \
+ && HF_HOME=/opt/cache/huggingface HF_HUB_OFFLINE=1 /opt/mk05/venv/bin/python -I -c \
+      "from sentence_transformers import SentenceTransformer; SentenceTransformer('${EMBEDDING_MODEL}')" \
  && { echo "# code ${CODE_SHA}"; echo "# claude-code ${CLAUDE_CODE_VERSION}"; \
       echo "# wiki-studio ${WIKI_STUDIO_VERSION}"; \
       echo "# governed wiki-studio ${GOVERNED_WIKI_STUDIO_VERSION}"; \
@@ -100,7 +118,9 @@ RUN python -m venv /opt/mk-venv \
       echo "# wiki-studio venv (pip freeze):"; \
       /opt/ws-venv/bin/pip freeze --all; \
       echo "# governed wiki-studio venv (pip freeze):"; \
-      /opt/ws-governed-venv/bin/pip freeze --all; } > /opt/environment.txt
+      /opt/ws-governed-venv/bin/pip freeze --all; \
+      echo "# memkernel_05 runtime ${MK05_VERSION} at /opt/mk05, source sha256 $(sha256sum /opt/mk05/source.tar | cut -d' ' -f1) (pip freeze):"; \
+      /opt/mk05/venv/bin/pip freeze --all; } > /opt/environment.txt
 
 RUN groupadd --system --gid 1001 agent && groupadd --system --gid 1002 grader \
  && useradd --system --no-create-home --uid 1001 --gid 1001 --shell /usr/sbin/nologin agent \
@@ -111,11 +131,16 @@ RUN groupadd --system --gid 1001 agent && groupadd --system --gid 1002 grader \
  && cp /opt/memkernel/templates/hooks/*.py /opt/memkernel/eval/lifecycle-suite/hook_ledger.py \
       /opt/memkernel/eval/lifecycle-suite/stub_agent.py /opt/memkernel/eval/lifecycle-suite/memkernel_ops.py \
       /opt/memkernel/eval/lifecycle-suite/stub_ops.py /opt/memkernel/eval/lifecycle-suite/stub_claude_md.py \
+      /opt/memkernel/eval/lifecycle-suite/seed_ops.py \
       /opt/agent-tools/ \
- && chmod -R a+rX /opt/agent-tools /opt/cache /opt/mk-venv /opt/ws-venv /opt/ws-governed-venv \
+ && chmod -R a+rX /opt/agent-tools /opt/cache /opt/mk-venv /opt/ws-venv /opt/ws-governed-venv /opt/mk05 \
  && chown -R root:root /opt/memkernel && chmod -R go-rwx /opt/memkernel \
  && setpriv --reuid=1001 --regid=1001 --clear-groups -- sh -c '! ls /opt/memkernel >/dev/null 2>&1' \
- && setpriv --reuid=1001 --regid=1001 --clear-groups -- /opt/mk-venv/bin/python -c 'import memkernel'
+ && setpriv --reuid=1001 --regid=1001 --clear-groups -- /opt/mk-venv/bin/python -c 'import memkernel' \
+ && setpriv --reuid=1001 --regid=1001 --clear-groups -- sh -c 'cat /opt/mk05/hooks/*.py > /dev/null' \
+ && for uid in 1001 1002; do \
+      setpriv --reuid=$uid --regid=$uid --clear-groups -- /opt/mk05/venv/bin/python -I -c 'import memkernel' \
+      || exit 1; done
 ENV CODE_SHA=${CODE_SHA} \
     CLAUDE_CODE_VERSION=${CLAUDE_CODE_VERSION} \
     WIKI_STUDIO_VERSION=${WIKI_STUDIO_VERSION} \
@@ -129,6 +154,8 @@ ENV CODE_SHA=${CODE_SHA} \
     LC_GRADER_UID=1002 \
     LC_GRADER_GID=1002 \
     LC_DEMO_HOOKS_PYTHON=/opt/mk-venv/bin/python \
+    LC_MK05_RUNTIME=/opt/mk05 \
+    MK05_VERSION=${MK05_VERSION} \
     LC_SHARED_CACHE=/opt/cache
 USER root
 WORKDIR /root

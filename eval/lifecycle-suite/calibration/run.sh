@@ -13,6 +13,11 @@
 #              preregistration (mounted at /prereg) fixes it, then the secret scan
 #   claude-md-check  preflight, then two short real sessions of the claude_md arm (#168 step 2): does a session the
 #              runner starts load the workspace's CLAUDE.md? Then the secret scan
+#   pilot      the #170 context-rot pilot as its parameter block (mounted at /prereg, phase pilot) fixes it: refused
+#              before the key unless the block is the pilot's and the image's Claude Code version and the spend limit
+#              are the block's, and its estimate (estimate.py --rot) is within the limit; then the calibration slots,
+#              with memkernel_05 on the image's 0.5 runtime, in two runner invocations (the four measured groups,
+#              then lc-rot-resume: a run's slots must suit every task in it), then the secret scan of both
 set -euo pipefail
 
 # Image paths; the variables exist so tests can run this script outside the image (tests/unit/test_calibration_run.py).
@@ -27,11 +32,14 @@ mode=${1:-calibrate}
 case "$mode" in
   measure) label=measured ;;
   claude-md-check) label=claude-md-check ;;
+  pilot) label=pilot ;;
   *) label=calibration ;;
 esac
 run_id=${CALIBRATION_RUN_ID:-$label-$(date -u +%Y%m%dT%H%M%SZ)}
 preregistration=${MEASURED_PREREGISTRATION:-/prereg/preregistration.md}
 calibration_preregistration=${CALIBRATION_PREREGISTRATION:-/prereg/calibration-preregistration.md}
+pilot_parameters=${PILOT_PARAMETERS:-/prereg/pilot-parameters.md}
+run_dirs=("$run_id")   # the runs finish scans: one per runner invocation (two in pilot)
 
 preflight() {
   if [ -n "$overrides" ]; then
@@ -96,7 +104,7 @@ if [ -n "${LC_AGENT_UID:-}" ]; then
   agent_args=(--agent-cmd "setpriv --reuid=$LC_AGENT_UID --regid=${LC_AGENT_GID:-$LC_AGENT_UID} --clear-groups -- claude"
               --agent-uid "$LC_AGENT_UID" --agent-gid "${LC_AGENT_GID:-$LC_AGENT_UID}"
               --hooks-dir "$LC_AGENT_TOOLS" --ledger-script "$LC_AGENT_TOOLS/hook_ledger.py"
-              --ops-script "$LC_AGENT_TOOLS/memkernel_ops.py")
+              --ops-script "$LC_AGENT_TOOLS/memkernel_ops.py" --seed-ops-script "$LC_AGENT_TOOLS/seed_ops.py")
 fi
 # The governed arms' curator CLI (memkernel-0-16 C2, #168 step 0): the image's hash-pinned 0.10.0, never the frozen
 # wiki_studio arm's 0.4.1 on PATH. The runner version-checks this exact file, and the library beside memkernel.
@@ -111,31 +119,32 @@ if [ -n "${LC_AGENT_UID:-}" ]; then
               --ledger-script "$LC_AGENT_TOOLS/hook_ledger.py")
 fi
 
-finish() {  # $1 = the runner's exit status; scans the run (partial output after a failure too) and exits
-  local status=$1 copy scan code
-  if [ -d "$runs/$run_id" ]; then
+finish() {  # $1 = the runner's exit status; scans each run (partial output after a failure too) and exits
+  local status=$1 copy scan code dir
+  for dir in "${run_dirs[@]}"; do
+    [ -d "$runs/$dir" ] || continue
     copy=0
-    cp "$environment" "$runs/$run_id/environment.txt" || copy=$?
+    cp "$environment" "$runs/$dir/environment.txt" || copy=$?
     if [ "$copy" -ne 0 ]; then
       echo "$mode: could not copy $environment into the run (exit $copy); scanning anyway" >&2
     fi
     if [ -n "$overrides" ]; then
-      printf '%s\n' "$overrides" > "$runs/$run_id/overrides.txt" || true
+      printf '%s\n' "$overrides" > "$runs/$dir/overrides.txt" || true
     fi
     if [ "$mode" = measure ]; then  # where and when the preregistration was announced (SC-5)
-      printf '%s\n' "$MEASURED_ANNOUNCEMENT" > "$runs/$run_id/announcement.txt" || copy=$?
+      printf '%s\n' "$MEASURED_ANNOUNCEMENT" > "$runs/$dir/announcement.txt" || copy=$?
     fi
     scan=0
-    python3 "$suite/scan_secrets.py" "$runs/$run_id" || scan=$?
+    python3 "$suite/scan_secrets.py" "$runs/$dir" || scan=$?
     if [ "$scan" -ne 0 ]; then  # loud whichever exit status wins below
-      echo "SECRET SCAN FOUND HITS in $runs/$run_id (exit $scan): do not commit anything from this run" >&2
+      echo "SECRET SCAN FOUND HITS in $runs/$dir (exit $scan): do not commit anything from this run" >&2
     fi
     # On a rootful Docker host the run is the host's root's; RUNS_OWNER (uid:gid) hands it to whoever copies it off.
     # Lima's rootless Docker needs none: the container's root is the VM user, and vm.sh fetch reads with sudo.
     if [ -n "${RUNS_OWNER:-}" ]; then
-      chown -R "$RUNS_OWNER" "$runs/$run_id" && chmod -R u+rwX "$runs/$run_id" || copy=$?
+      chown -R "$RUNS_OWNER" "$runs/$dir" && chmod -R u+rwX "$runs/$dir" || copy=$?
     fi
-    echo "$label output: $runs/$run_id" \
+    echo "$label output: $runs/$dir" \
       "(runner exit $status, secret scan exit $scan, environment copy exit $copy)"
     # the runner's failure is reported first, then the scan's, then the copy's
     for code in "$scan" "$copy"; do
@@ -143,7 +152,7 @@ finish() {  # $1 = the runner's exit status; scans the run (partial output after
         status=$code
       fi
     done
-  fi
+  done
   exit "$status"
 }
 
@@ -234,8 +243,51 @@ case "$mode" in
       --code-sha "$CODE_SHA" ${check_args[@]+"${check_args[@]}"} || status=$?
     finish "$status"
     ;;
+  pilot)
+    if [ ! -f "$pilot_parameters" ]; then
+      echo "pilot: no parameter block at $pilot_parameters (mount the approved pilot block at /prereg)" >&2
+      exit 1
+    fi
+    echo "pilot parameters: $pilot_parameters sha256 $(sha256sum "$pilot_parameters" | cut -d' ' -f1)"
+    mk05=${LC_MK05_RUNTIME:?LC_MK05_RUNTIME, the 0.5 runtime in the image, is not set}
+    claude_code=$(claude --version | awk '{print $1}')
+    limit=${MEASURED_SPEND_LIMIT:?MEASURED_SPEND_LIMIT, the spend limit of the workspace in USD, is required}
+    # Before the key: the block is the pilot's, the image's Claude Code version and the Console's limit are the
+    # block's, and the estimate plus the preflight margin is within the limit.
+    checks=(--rot --preregistration "$pilot_parameters" --phase pilot --claude-code-version "$claude_code")
+    python3 "$suite/estimate.py" "${checks[@]}" --limit "$limit" \
+      || { echo "pilot: refused before any paid session" >&2; exit 1; }
+    measured_args=() resume_args=()
+    while IFS= read -r arg; do [ -n "$arg" ] && measured_args+=("$arg"); done \
+      < <(python3 "$suite/estimate.py" "${checks[@]}" --runner-args --invocation measured)
+    while IFS= read -r arg; do [ -n "$arg" ] && resume_args+=("$arg"); done \
+      < <(python3 "$suite/estimate.py" "${checks[@]}" --runner-args --invocation resume)
+    if [ "${#measured_args[@]}" -gt 0 ]; then
+      model=${measured_args[${#measured_args[@]}-1]}   # the arguments end with --model MODEL
+    elif [ "${#resume_args[@]}" -gt 0 ]; then
+      model=${resume_args[${#resume_args[@]}-1]}
+    else
+      echo "pilot: the block names no task; refused before any paid session" >&2
+      exit 1
+    fi
+    preflight
+    run_dirs=("$run_id-measured" "$run_id-resume")
+    common=(--run-root "$runs" --preregistration "$pilot_parameters" --code-sha "$CODE_SHA"
+            --memkernel-cmd /opt/mk-venv/bin/memkernel --memkernel-python /opt/mk-venv/bin/python
+            --shared-cache /opt/cache --runtime "mk05=$mk05/venv/bin/python,$mk05/hooks")
+    status=0
+    if [ "${#measured_args[@]}" -gt 0 ]; then
+      python3 "$suite/runner.py" run "${measured_args[@]}" --run-id "$run_id-measured" "${common[@]}" \
+        ${agent_args[@]+"${agent_args[@]}"} || status=$?
+    fi
+    if [ "$status" -eq 0 ] && [ "${#resume_args[@]}" -gt 0 ]; then  # no second invocation after a failed first
+      python3 "$suite/runner.py" run "${resume_args[@]}" --run-id "$run_id-resume" "${common[@]}" \
+        ${agent_args[@]+"${agent_args[@]}"} || status=$?
+    fi
+    finish "$status"
+    ;;
   *)
-    echo "usage: run.sh [demo|preflight|calibrate|calibrate-lc-correct|measure|claude-md-check]" >&2
+    echo "usage: run.sh [demo|preflight|calibrate|calibrate-lc-correct|measure|claude-md-check|pilot]" >&2
     exit 2
     ;;
 esac

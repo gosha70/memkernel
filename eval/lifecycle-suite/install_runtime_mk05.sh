@@ -9,11 +9,18 @@
 #   ROOT/source.tar    the pinned commit's tree, as `git archive --format=tar`
 # Every hash comes from arms/memkernel_05/config.frozen.json; any mismatch stops the install. The checkout must have
 # the full history (the pinned commit). Run from the repository root with Python 3.11:
-#   bash eval/lifecycle-suite/install_runtime_mk05.sh ROOT
+#   bash eval/lifecycle-suite/install_runtime_mk05.sh ROOT [--files-only|--from-files]
+# --files-only writes and checks the files and installs no venv (calibration/build.sh, on the host: the image has no
+# history); --from-files takes the files already in ROOT, checks them, and installs the venv (the calibration image).
 # An existing ROOT/venv is kept (CI restores it from its cache); the runner's pin check verifies it either way.
 set -euo pipefail
 
-root=${1:?usage: install_runtime_mk05.sh ROOT}
+root=${1:?usage: install_runtime_mk05.sh ROOT [--files-only|--from-files]}
+mode=${2:-}
+case "$mode" in
+  ''|--files-only|--from-files) ;;
+  *) echo "install_runtime_mk05: unknown option $mode (--files-only or --from-files)" >&2; exit 2 ;;
+esac
 arm=eval/lifecycle-suite/arms/memkernel_05
 python=${PYTHON:-python3}
 
@@ -37,18 +44,26 @@ check() { # check FILE SHA256
 
 commit=$(pin source commit)
 mkdir -p "$root/requirements" "$root/hooks"
-git archive --format=tar "$commit" > "$root/source.tar"
+if [ "$mode" != --from-files ]; then
+  git archive --format=tar "$commit" > "$root/source.tar"
+  git show "$commit:poetry.lock" > "$root/poetry.lock"
+  for name in requirements.txt requirements-torch-cpu.txt; do cp "$arm/$name" "$root/requirements/$name"; done
+  for script in session-start.py pre-compact.py post-compact.py; do
+    git show "$commit:templates/hooks/$script" > "$root/hooks/$script"
+  done
+fi
 check "$root/source.tar" "$(pin source archive_sha256)"
-git show "$commit:poetry.lock" > "$root/poetry.lock"
 check "$root/poetry.lock" "$(pin source lock_sha256)"
 for name in requirements.txt requirements-torch-cpu.txt; do
-  cp "$arm/$name" "$root/requirements/$name"
   check "$root/requirements/$name" "$(pin requirements "$name")"
 done
 for script in session-start.py pre-compact.py post-compact.py; do
-  git show "$commit:templates/hooks/$script" > "$root/hooks/$script"
   check "$root/hooks/$script" "$(pin hooks files "$script")"
 done
+if [ "$mode" = --files-only ]; then
+  echo "install_runtime_mk05: the pinned files are in $root (no venv installed)"
+  exit 0
+fi
 
 if [ ! -x "$root/venv/bin/python" ]; then
   "$python" -m venv "$root/venv"

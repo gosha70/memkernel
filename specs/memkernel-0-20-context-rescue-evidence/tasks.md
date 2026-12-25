@@ -171,19 +171,20 @@ the API. The production `memkernel_fixed` arm is not in this build (P1).
 - [ ] A chain whose mechanism check fails is rewritten or dropped before the pilot
 
 ## US7: the pilot image and `run.sh pilot` (pilot PR C; plan-pilot.md, P3)
-- [ ] The image installs the 0.5 runtime at build time from the committed pins, with `install_runtime_mk05.sh`'s
+- [x] The image installs the 0.5 runtime at build time from the committed pins, with `install_runtime_mk05.sh`'s
   hash checks; `build.sh` hands the pinned tree and requirements into the build context (the image has no history)
-- [ ] The 0.5 runtime's hooks readable by `agent`, its venv by `agent` and `grader`; `seed_ops.py` in
+- [x] The 0.5 runtime's hooks readable by `agent`, its venv by `agent` and `grader`; `seed_ops.py` in
   `/opt/agent-tools`
-- [ ] `run.sh pilot`: reads the `phase: pilot` parameter block at `/prereg`; refuses before the key unless the image's
+- [x] `run.sh pilot`: reads the `phase: pilot` parameter block at `/prereg`; refuses before the key unless the image's
   Claude Code (2.1.288, O2 (a)) and the limit are the block's; prices it (`estimate.py --rot --limit`); runs the
   calibration slots with `--runtime mk05=...` in two runner invocations (measured groups, `lc-rot-resume`); scans
   for secrets
-- [ ] `run.sh demo` gains the 0.5 runtime's checks: its pin check, its hooks as `agent` exiting 0, a stub rot chain
+- [x] `run.sh demo` gains the 0.5 runtime's checks: its pin check, its hooks as `agent` exiting 0, a stub rot chain
   seeded as `grader`
-- [ ] Tests for the mode's refusals, as for `calibrate-lc-correct` (`tests/unit/test_calibration_run.py`)
-- [ ] `qualify.py --rot` reads both pilot runs' receipts together (the two runner invocations' files concatenated),
-  and both files are committed with the result (owner, 2026-12-23)
+- [x] Tests for the mode's refusals, as for `calibrate-lc-correct` (`tests/unit/test_calibration_run.py`)
+- [x] `qualify.py --rot` reads both pilot runs' receipts together (the two runner invocations' files concatenated),
+  and both files are committed with the result (owner, 2026-12-23): already so since PR A (the 0.5 job's real
+  calibration test concatenates the two files); `run.sh pilot` names them `<run>-measured` and `<run>-resume`
 
 ## Pilot gates (owner)
 - [ ] O3: the price vector for `claude-sonnet-5-5` with its date, the allowance and the spend limit; then the

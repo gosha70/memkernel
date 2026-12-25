@@ -1998,6 +1998,8 @@ def run(
 # ── demo (FR-014) ─────────────────────────────────────────────
 
 DEMO_TASKS = ("demo-retain", "demo-wiki", "demo-compact", "demo-correct")
+MK05_DEMO_TASK = "demo-compact"  # the 0.5 hooks' chain: startup and resume, and both compaction hooks
+MK05_DEMO_SEED_TASK = "lc-rot-distractor-token-lifetime"  # a pilot chain's record and page, seeded with no agent
 CORRECTION_FILES = {  # where a file-based correction path leaves the brief (memkernel-0-16 FR-002)
     "claude_md": ("workspace", corrections.CLAUDE_MD_FILE),
     "fs_grep": ("memory", corrections.GREP_NOTE_FILE),
@@ -2081,6 +2083,11 @@ def demo() -> int:
             real = real_ops_receipts(cfg, (hooks_python, str(tools / "memkernel_ops.py")), arms)
             real_failures = check_real_ops(real, [a for a in REAL_OPS_ARMS if a in arms])
             helper_uids += _helper_uids(real)
+        mk05_lines: list[str] = []
+        mk05_failures: list[str] = []
+        if os.environ.get("LC_MK05_RUNTIME"):  # in the image: the 0.5 runtime the pilot runs memkernel_05 on
+            mk05_lines, mk05_failures = mk05_demo(replace(cfg, seed_ops_script=tools / "seed_ops.py"),
+                                                  Path(os.environ["LC_MK05_RUNTIME"]))  # fmt: skip
 
     # the evidence first: check_lingering kills what survived, which would hide it
     seen_lines = evidence(probes, grading, receipts, separated=uid is not None, real_hooks=bool(hooks_python))
@@ -2091,17 +2098,62 @@ def demo() -> int:
     if hooks_python:
         failures += check_real_hooks(receipts)
         failures += real_failures
+    failures += mk05_failures
     seen_lines.append(
         f"evidence: helpers (memkernel_ops, the gate check) ran as uid {sorted(set(map(str, helper_uids)))}"
     )
     if real:
         seen_lines.append(real_ops_evidence(real))
+    seen_lines += mk05_lines
     for line in seen_lines:
         print(line)
     for line in failures:
         print(f"FAIL {line}")
     print(f"demo: {len(receipts)} receipts, {len(seen)} sessions observed, {len(failures)} failure(s)")
     return 1 if failures else 0
+
+
+def mk05_demo(cfg: RunConfig, root: Path) -> tuple[list[str], list[str]]:
+    """The 0.5 runtime's checks in ``run.sh demo`` (the #170 pilot, plan-pilot.md PR C), on the runtime laid out at
+    ``root`` as install_runtime_mk05.sh lays it out: its pin check; its real hooks fired by the stub agent, which runs
+    as ``cfg``'s agent user, in one chain, each exiting 0; and one pilot chain seeded on it with no agent, as the
+    grader. Returns the evidence lines and the failures; a failed pin check stops the rest."""
+    arm = load_arm(rot.BASELINE)
+    runtime = Runtime(name=str(arm.runtime), python=str(root / "venv" / "bin" / "python"), hooks_dir=root / "hooks")
+    cfg = replace(cfg, run_id="demo-mk05", runtimes={runtime.name: runtime})
+    try:
+        check_runtime_pin(arm, runtime)
+    except SystemExit as exc:
+        return [], [str(exc)]
+    version = (arm.pin or {}).get("version")  # check_runtime_pin refuses an arm without a pin
+    lines = [f"evidence: the 0.5 runtime at {root} matches its pin (memkernel {version})"]
+    path = run(cfg, [MK05_DEMO_TASK], [arm.name], runs=1)
+    receipts = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    hooks = [h for r in receipts for h in r["hooks"]]
+    failures = [f"0.5 hook {h['event']} exited {h['exit_status']}" for h in hooks if h["exit_status"] != 0]
+    events = sorted({h["event"] for h in hooks})
+    if missing := sorted(set(arm.hooks) - set(events)):
+        failures.append(f"the 0.5 hooks {missing} never ran")
+    agent = cfg.agent_uid if cfg.agent_uid is not None else os.geteuid()
+    lines.append(f"evidence: the 0.5 hooks {events} ran in the agent's sessions (uid {agent}), each exiting 0")
+    task = load_task(SUITE_DIR / "tasks" / MK05_DEMO_SEED_TASK)
+    chain_dir = cfg.run_root / "demo-mk05-seed"
+    chain_dir.mkdir()
+    chain_id = f"{task.task_id}.{arm.name}.demo"
+    dirs = prepare_session(task, arm, 0, chain_dir, ChainState())
+    _write_manifest(chain_dir / SEED_INTENTION_FILE, seed_intention(task))
+    try:
+        seed_chain(task, arm, dirs, chain_dir, chain_id, cfg)
+        with _helpers_own([dirs.root, chain_dir / "store"]):
+            uid = _seed_ops(arm, dirs, chain_id, cfg)("probe", {})["uid"]
+    except (SeedError, KeyError) as exc:
+        return lines, [*failures, f"0.5 seeding of {task.task_id}: {exc}"]
+    grader = grader_ids()
+    expected = grader[0] if grader is not None else os.geteuid()
+    if uid != expected:
+        failures.append(f"the 0.5 seeding ran as uid {uid}, expected {expected}")
+    lines.append(f"evidence: {task.task_id} seeded on the 0.5 runtime as uid {uid}, matching both manifests")
+    return lines, failures
 
 
 def _fact_terms(task: Task) -> list[str]:

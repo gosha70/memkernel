@@ -543,3 +543,145 @@ def test_an_lc_correct_measured_run_is_priced_and_run_as_preregistered(tmp_path:
     runner = next(call for call in calls if call.startswith("runner "))
     assert runner.count("--task ") == 10 and runner.count("--arm ") == 6 and "--runs 3 --model" in runner
     assert f"--phase measured --preregistration {preregistration}" in runner
+
+
+# ── run.sh pilot: the #170 context-rot pilot (plan-pilot.md PR C, US7) ──
+
+PILOT_TASKS = sorted(p.name for p in (SUITE_DIR / "tasks").iterdir() if p.name.startswith("lc-rot-"))
+PILOT_PRICES = {"input": 2.0, "cache_write": 2.5, "cache_read": 0.1, "output": 10.0}  # 0.5's, as a stand-in
+PROXY_RECEIPTS = "eval/lifecycle-suite/results/measured-20261027T002737Z/receipts.jsonl"  # estimate's pilot proxy
+MK05_ROOT = "/opt/mk05"
+
+
+def _pilot_setup(tmp_path: Path, *, limit: float = 100, **changes: Any) -> dict[str, str]:
+    env = _setup(tmp_path)
+    suite = Path(env["CALIBRATION_SUITE_DIR"])
+    for name in ("estimate.py", "records.py", "rot.py"):
+        shutil.copy(SUITE_DIR / name, suite / name)
+    repo = suite.parent.parent  # estimate.py's repository, where the pilot proxy's receipts are read
+    (repo / PROXY_RECEIPTS).parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy(SUITE_DIR.parent.parent / PROXY_RECEIPTS, repo / PROXY_RECEIPTS)
+    (suite / "runner.py").write_text(  # logs its arguments, so the test sees each invocation
+        "import os, sys\n"
+        "open(os.environ['STUB_LOG'], 'a').write('runner ' + ' '.join(sys.argv[1:]) + '\\n')\n"
+        "root, run_id = sys.argv[sys.argv.index('--run-root') + 1], sys.argv[sys.argv.index('--run-id') + 1]\n"
+        "os.makedirs(os.path.join(root, run_id))\n"
+        "sys.exit(int(os.environ['STUB_RUNNER_EXIT']))\n",
+        encoding="utf-8",
+    )
+    parameters: dict[str, Any] = {
+        "phase": "pilot",
+        "model": "claude-sonnet-5-5",
+        "claude_code_version": "2.1.288",  # what the stub claude reports, as the image's does
+        "tasks": PILOT_TASKS,
+        "runs_per_slot_per_task": 2,
+        "prices_usd_per_mtok": PILOT_PRICES,
+        "prices_as_of": "2026-10-26",
+        "invalid_allowance": 0.2,
+        "spend_limit_usd": limit,
+    }
+    parameters.update(changes)
+    parameters = {key: value for key, value in parameters.items() if value is not None}
+    block = tmp_path / "pilot-parameters.md"
+    block.write_text(f"# Pilot\n\n```json\n{json.dumps(parameters)}\n```\n", encoding="utf-8")
+    env.update(
+        CALIBRATION_RUN_ID="pilot-probe",
+        PILOT_PARAMETERS=str(block),
+        MEASURED_SPEND_LIMIT=str(limit),
+        LC_MK05_RUNTIME=MK05_ROOT,
+    )
+    return env
+
+
+def _pilot(env: dict[str, str]) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+    completed = subprocess.run(
+        ["bash", str(RUN_SH), "pilot"], env=env, capture_output=True, text=True, timeout=60, check=False
+    )
+    log = Path(env["STUB_LOG"])
+    return completed, log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+
+
+def test_the_pilot_runs_the_calibration_slots_in_two_invocations_as_its_block_fixes(tmp_path: Path) -> None:
+    env = _pilot_setup(tmp_path)
+    completed, calls = _pilot(env)
+    assert completed.returncode == 0, completed.stderr
+    assert "pilot parameters: " in completed.stdout and "model: claude-sonnet-5-5" in completed.stdout
+    assert "estimate: the pilot: $" in completed.stdout and "is within the spend limit $100.00" in completed.stdout
+    measured, resume = [call for call in calls if call.startswith("runner ")]
+    runtime = f"--runtime mk05={MK05_ROOT}/venv/bin/python,{MK05_ROOT}/hooks"
+    for call, run_id in ((measured, "pilot-probe-measured"), (resume, "pilot-probe-resume")):
+        assert f"--run-id {run_id} " in call and runtime in call and "--shared-cache /opt/cache" in call
+        assert f"--preregistration {env['PILOT_PARAMETERS']}" in call
+        assert "--runs 2 --phase calibration --model claude-sonnet-5-5" in call
+    resume_tasks = [t for t in PILOT_TASKS if t.startswith("lc-rot-resume-")]
+    assert resume_tasks and measured.count("--task ") == len(PILOT_TASKS) - len(resume_tasks)
+    assert "lc-rot-resume" not in measured
+    assert re.findall(r"--slot (\S+)", measured) == [
+        "informed_rot:with_effect", "memkernel_05:with_effect", "memkernel_05:effect_removed"
+    ]  # fmt: skip
+    assert re.findall(r"--task (\S+)", resume) == resume_tasks
+    assert re.findall(r"--slot (\S+)", resume) == ["informed_rot:with_effect", "memkernel_05:with_effect"]
+    runs = Path(env["CALIBRATION_RUNS_DIR"])
+    assert {call for call in calls if call.startswith("scan ")} == {
+        f"scan {runs / 'pilot-probe-measured'}", f"scan {runs / 'pilot-probe-resume'}"
+    }  # fmt: skip
+    assert all(
+        (runs / run_id / "environment.txt").is_file() for run_id in ("pilot-probe-measured", "pilot-probe-resume")
+    )
+
+
+def test_a_failed_first_pilot_invocation_runs_no_second_and_is_still_scanned(tmp_path: Path) -> None:
+    env = _pilot_setup(tmp_path)
+    env["STUB_RUNNER_EXIT"] = "17"
+    completed, calls = _pilot(env)
+    assert completed.returncode == 17
+    assert [call.split("--run-id ")[1].split()[0] for call in calls if call.startswith("runner ")] == [
+        "pilot-probe-measured"
+    ]
+    assert [call for call in calls if call.startswith("scan ")] == [
+        f"scan {Path(env['CALIBRATION_RUNS_DIR']) / 'pilot-probe-measured'}"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("changes", "entered", "message"),
+    [
+        (
+            {"phase": "calibration", "pilot_receipts": "p.jsonl"},
+            None,
+            "the block is the calibration's, not the pilot's",
+        ),
+        ({"claude_code_version": "2.1.300"}, None, "runs Claude Code 2.1.288, not the block's 2.1.300"),
+        ({"claude_code_version": None}, None, "lack: claude_code_version"),
+        ({}, "50", "the limit entered, $50.00, is not the preregistered $100.00"),
+        ({"spend_limit_usd": 10}, "10", "exceeds the spend limit $10.00"),
+        ({"tasks": ["lc-correct-rate-limit"]}, None, "belongs to no context-rot group"),
+    ],
+)
+def test_the_pilot_is_refused_before_the_key(
+    tmp_path: Path, changes: dict[str, Any], entered: str | None, message: str
+) -> None:
+    env = _pilot_setup(tmp_path, **changes)
+    if entered is not None:
+        env["MEASURED_SPEND_LIMIT"] = entered
+    completed, calls = _pilot(env)
+    assert completed.returncode != 0 and message in completed.stderr, completed.stderr
+    assert "refused before any paid session" in completed.stderr
+    assert not any(call.startswith("runner") for call in calls)
+    assert not Path(env["STUB_CURL_LOG"]).exists()  # the key was never used
+
+
+@pytest.mark.parametrize(("variable", "message"), [
+    ("PILOT_PARAMETERS", "no parameter block at"),
+    ("LC_MK05_RUNTIME", "LC_MK05_RUNTIME, the 0.5 runtime in the image, is not set"),
+    ("MEASURED_SPEND_LIMIT", "MEASURED_SPEND_LIMIT, the spend limit of the workspace in USD, is required"),
+])  # fmt: skip
+def test_no_block_runtime_or_limit_no_pilot(tmp_path: Path, variable: str, message: str) -> None:
+    env = _pilot_setup(tmp_path)
+    if variable == "PILOT_PARAMETERS":
+        env[variable] = str(tmp_path / "missing.md")
+    else:
+        del env[variable]
+    completed, calls = _pilot(env)
+    assert completed.returncode != 0 and message in completed.stderr
+    assert calls == [] and not Path(env["STUB_CURL_LOG"]).exists()

@@ -240,3 +240,28 @@ def test_a_malformed_mechanism_is_refused_on_load(mechanism_field: dict[str, str
     spec = {**_spec(next(t for t in CHAINS if _spec(t)["group"] == "lc-rot-distractor")), "mechanism": mechanism_field}
     with pytest.raises(ValueError, match=message):
         rot.validate_task(spec)
+
+
+def test_the_demos_0_5_checks_stop_at_a_runtime_that_does_not_match_its_pin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """run.sh demo in the image (plan-pilot.md PR C): no chain runs and nothing is seeded on an unpinned runtime."""
+    ran: list[Any] = []
+    monkeypatch.setattr(runner, "run", lambda *args, **kwargs: ran.append(args))
+    monkeypatch.setattr(runner, "seed_chain", lambda *args: ran.append(args))
+    cfg = runner.RunConfig(
+        run_root=tmp_path,
+        run_id="demo",
+        phase="demo",
+        model="stub",
+        code_sha="demo",
+        preregistration_sha256=None,
+        agent_cmd=("true",),
+        memkernel_cmd="stub-memkernel",
+        memkernel_python="python3",
+        tasks_root=SUITE_DIR / "fixtures" / "demo-tasks",
+        oracles_root=SUITE_DIR / "fixtures" / "demo-oracles",
+    )
+    lines, failures = runner.mk05_demo(cfg, tmp_path / "no-runtime")
+    assert lines == [] and ran == []
+    assert len(failures) == 1 and failures[0].startswith(f"{rot.BASELINE}: ")

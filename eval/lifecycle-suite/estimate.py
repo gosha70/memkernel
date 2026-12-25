@@ -17,9 +17,14 @@ tasks, arms and runs, at the preregistered prices, plus the preregistered allowa
         the lc-correct calibration (#168 steps 4 and 5): refuse (exit 1) unless the image's Claude Code version and
         the limit are the preregistered ones; no cost estimate
 
-    estimate.py --rot --preregistration FILE [--limit USD]
+    estimate.py --rot --preregistration FILE [--phase P] [--claude-code-version V] [--limit USD]
         a context-rot phase (pilot, calibration or measured), priced by G1's approved method (memkernel-0-20 plan,
-        G1): see rot_estimate; FILE is the phase's parameter block, ROT_REQUIRED
+        G1): see rot_estimate; FILE is the phase's parameter block, ROT_REQUIRED. Refuse (exit 1) unless the block is
+        phase P's and the image's Claude Code version is the block's
+    estimate.py --rot --preregistration FILE [--phase P] [--claude-code-version V] --runner-args --invocation KIND
+        the same checks, then the runner's --task/--slot/--runs/--phase/--model arguments for one runner invocation:
+        the block's tasks of KIND (measured: the four measured groups; resume: lc-rot-resume) with the phase's slots
+        for it; nothing when the block has none (a run's slots must suit every task in it, so the two run apart)
 
 The preregistration carries its parameters in exactly one fenced ``json`` block.
 """
@@ -74,6 +79,7 @@ ROT_SLOT_TABLE = {"pilot": "calibration", "calibration": "calibration", "measure
 ROT_REQUIRED = (
     "phase",
     "model",
+    "claude_code_version",
     "tasks",
     "runs_per_slot_per_task",
     "prices_usd_per_mtok",
@@ -437,10 +443,46 @@ def check_limit(total: float, parameters: dict[str, Any], limit: float) -> tuple
     return True, f"estimate: plus {PREFLIGHT_MARGIN:.0%}, ${needed:.2f}, is within the spend limit ${limit:.2f}"
 
 
+def rot_runner_args(parameters: dict[str, Any], invocation: str) -> list[str]:
+    """The runner's arguments for one invocation of a context-rot phase: the block's tasks of ``invocation``'s kind
+    (rot.MEASURED_KIND or rot.RESUME_KIND), each slot the phase's table allows for that kind, the runs, the runner's
+    phase and the model, last; empty when the block names no task of that kind."""
+    tasks = [task for task in parameters["tasks"] if rot.kind(rot_group(task)) == invocation]
+    if not tasks:
+        return []
+    phase = ROT_SLOT_TABLE[parameters["phase"]]
+    slots = rot.allowed_slots(phase, rot_group(tasks[0]))
+    args = [item for task in tasks for item in ("--task", task)]
+    args += [item for slot in slots for item in ("--slot", rot.slot_name(*slot))]
+    runs = str(int(parameters["runs_per_slot_per_task"]))
+    return [*args, "--runs", runs, "--phase", phase, "--model", str(parameters["model"])]
+
+
 def _rot_main(args: argparse.Namespace) -> int:
-    """A context-rot phase's estimate, and with --limit its preflight check."""
+    """A context-rot phase's checks: the block is the expected phase's and names the image's Claude Code version;
+    then with --runner-args one invocation's arguments, or else the estimate and, with --limit, its preflight check."""
     try:
         parameters = load_rot_parameters(args.preregistration.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        print(f"estimate: {exc}", file=sys.stderr)
+        return 1
+    if args.phase is not None and parameters["phase"] != args.phase:
+        print(f"estimate: the block is the {parameters['phase']}'s, not the {args.phase}'s; refusing", file=sys.stderr)
+        return 1
+    version = parameters["claude_code_version"]
+    if args.claude_code_version is not None and args.claude_code_version != version:
+        print(
+            f"estimate: the image runs Claude Code {args.claude_code_version}, not the block's {version}; refusing",
+            file=sys.stderr,
+        )
+        return 1
+    if args.runner_args:
+        if args.invocation is None:
+            print("estimate: --rot --runner-args needs --invocation measured or resume", file=sys.stderr)
+            return 1
+        print("\n".join(rot_runner_args(parameters, args.invocation)))
+        return 0
+    try:
         source = PILOT_PROXY_RECEIPTS if parameters["phase"] == "pilot" else str(parameters[ROT_PILOT_RECEIPTS])
         result = rot_estimate(parameters, read_receipts(args.repo / source))
     except (OSError, ValueError) as exc:
@@ -502,9 +544,12 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--limit", type=float, help="the workspace's spend limit in USD, as the Console shows it")
     parser.add_argument("--runner-args", action="store_true")
     parser.add_argument("--calibration", action="store_true", help="an lc-correct calibration's preregistration")
-    parser.add_argument("--claude-code-version", help="the image's Claude Code version (with --calibration)")
+    parser.add_argument("--claude-code-version", help="the image's Claude Code version (with --calibration or --rot)")
     parser.add_argument("--rot", action="store_true", help="a context-rot phase's parameter block (pilot, calibration "
                         "or measured)")  # fmt: skip
+    parser.add_argument("--phase", choices=ROT_PHASES, help="with --rot: the phase the block must be")
+    parser.add_argument("--invocation", choices=(rot.MEASURED_KIND, rot.RESUME_KIND),
+                        help="with --rot --runner-args: which runner invocation's arguments")  # fmt: skip
     args = parser.parse_args(argv)
     if args.calibration:
         return _calibration_main(args)

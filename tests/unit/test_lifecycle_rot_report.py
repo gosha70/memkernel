@@ -41,6 +41,7 @@ def _rot_params(phase: str, tasks: list[str], **overrides: Any) -> dict[str, Any
     values: dict[str, Any] = {
         "phase": phase,
         "model": "claude-sonnet-5-5",
+        "claude_code_version": "2.1.288",
         "tasks": tasks,
         "runs_per_slot_per_task": 3,
         "prices_usd_per_mtok": UNIT_PRICES,
@@ -157,6 +158,7 @@ def test_the_measured_run_prices_absent_arms_by_the_groups_largest_then_the_larg
         ({"tasks": ["lc-rot-compact-a", "lc-rot-compact-a"]}, "distinct task IDs"),
         ({"runs_per_slot_per_task": 0}, "runs_per_slot_per_task"),
         ({"invalid_allowance": float("nan")}, "invalid_allowance"),
+        ({"claude_code_version": None}, "lack: claude_code_version"),
     ],
 )
 def test_a_rot_parameter_block_is_refused_with_its_reason(change: dict[str, Any], message: str) -> None:
@@ -189,6 +191,49 @@ def test_the_rot_cli_prices_the_phase_and_applies_the_preflight_margin(tmp_path:
     assert code == 1 and "the estimate plus 30%, $0.94, exceeds the spend limit $0.50; refusing" in err
     code, _, err = cli("--limit", "2")
     assert code == 1 and "is not the preregistered $0.50" in err
+
+
+def _rot_cli(block: Path, *extra: str) -> tuple[int, str, str]:
+    out, err = io.StringIO(), io.StringIO()
+    with redirect_stdout(out), redirect_stderr(err):
+        code = estimate.main(["--rot", "--preregistration", str(block), *extra])
+    return code, out.getvalue(), err.getvalue()
+
+
+def test_the_rot_cli_refuses_a_block_of_another_phase_or_claude_code_version(tmp_path: Path) -> None:
+    """run.sh pilot (plan-pilot.md PR C): before the key, the block must be the pilot's and name the image's Claude
+    Code version, whatever else is asked of the CLI."""
+    block = tmp_path / "block.md"
+    block.write_text(_block(**_rot_params("calibration", ["lc-rot-compact-a"])))
+    for extra in ((), ("--runner-args", "--invocation", "measured")):
+        code, out, err = _rot_cli(block, "--phase", "pilot", *extra)
+        assert code == 1 and out == "" and "the block is the calibration's, not the pilot's; refusing" in err
+        code, out, err = _rot_cli(block, "--claude-code-version", "2.1.300", *extra)
+        assert code == 1 and out == "" and "runs Claude Code 2.1.300, not the block's 2.1.288; refusing" in err
+    code, _, err = _rot_cli(block, "--runner-args")
+    assert code == 1 and "needs --invocation measured or resume" in err
+
+
+def test_the_rot_cli_prints_each_runner_invocations_tasks_and_slots(tmp_path: Path) -> None:
+    """The pilot runs the calibration's slots in two runner invocations: a run's slots must suit every task in it."""
+    tasks = ["lc-rot-compact-a", "lc-rot-resume-a", "lc-rot-dilution-a", "lc-rot-resume-b"]
+    block = tmp_path / "block.md"
+    block.write_text(_block(**_rot_params("pilot", tasks, runs_per_slot_per_task=2)))
+    code, out, _ = _rot_cli(block, "--phase", "pilot", "--claude-code-version", "2.1.288", "--runner-args",
+                            "--invocation", "measured")  # fmt: skip
+    assert code == 0 and out.split() == [
+        "--task", "lc-rot-compact-a", "--task", "lc-rot-dilution-a",
+        "--slot", f"{INFORMED}:{WE}", "--slot", f"{BASE}:{WE}", "--slot", f"{BASE}:{ER}",
+        "--runs", "2", "--phase", "calibration", "--model", "claude-sonnet-5-5",
+    ]  # fmt: skip
+    code, out, _ = _rot_cli(block, "--runner-args", "--invocation", "resume")
+    assert code == 0 and out.split() == [
+        "--task", "lc-rot-resume-a", "--task", "lc-rot-resume-b", "--slot", f"{INFORMED}:{WE}",
+        "--slot", f"{BASE}:{WE}", "--runs", "2", "--phase", "calibration", "--model", "claude-sonnet-5-5",
+    ]  # fmt: skip
+    block.write_text(_block(**_rot_params("pilot", ["lc-rot-compact-a"])))
+    code, out, _ = _rot_cli(block, "--runner-args", "--invocation", "resume")
+    assert code == 0 and out.strip() == ""
 
 
 # ── the report ────────────────────────────────────────────────
