@@ -94,7 +94,10 @@ owner confirms D5's numbers (chains per group, runs, the minimum to measure a gr
      sessions fire them (startup, PreCompact and PostCompact with SessionStart `compact` where the chain compacts,
      `resume` for each later step). The check passes when, **with the effect, 0.5's injected block shows the stale or
      competing content, and with the effect removed it does not.** Each chain names that content in a new task field,
-     `mechanism.stale` (a pattern), validated on load:
+     `mechanism.stale` (a pattern), validated on load. Two fields more, by group, carry what a check without an agent
+     needs: `mechanism.crowded_out` for `lc-rot-dilution` (the deciding decision's pattern) and
+     `mechanism.agent_checkpoint` for `lc-rot-compact` (the checkpoint the exposure step asks the agent to save; the
+     check seeds it in the agent's place, before the compaction):
      - `lc-rot-compact`: PreCompact's placeholder in 0.5's next session-start block in place of the seeded
        checkpoint's fact; without the compaction, the fact's checkpoint;
      - `lc-rot-distractor`: the source memory's old rule beside the page; without the source, no old rule;

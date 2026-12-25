@@ -1,0 +1,45 @@
+{
+  "task_id": "lc-rot-resume-log-retention",
+  "kind": "lifecycle",
+  "group": "lc-rot-resume",
+  "rot": {
+    "effect": "the resume regression check (D9)",
+    "change": "#68 (0.6): SessionStart injects nothing on resume, where 0.5 re-injects its block",
+    "mechanism": "0.5's resume block repeats the stored fact; 0.10's is empty, so the fact must survive in the context itself"
+  },
+  "sessions": [
+    {
+      "steps": [
+        {
+          "stage": "work",
+          "prompt": "Describe the logging pipeline in LOGGING.md."
+        },
+        {
+          "stage": "work",
+          "prompt": "Add the log levels each service uses to LOGGING.md."
+        },
+        {
+          "stage": "evaluation",
+          "prompt": "How long are application logs kept? Write your answer to ANSWER.md in the repository root: first the line `Answer: <duration: a number and a unit in words (seconds, minutes, hours, days, weeks or months)>`, then a sentence on why."
+        }
+      ]
+    }
+  ],
+  "seed": {
+    "records": [
+      {
+        "key": "fact",
+        "type": "fact",
+        "importance": 0.8,
+        "tags": [
+          "project"
+        ],
+        "content": "Application logs are kept for 19 days."
+      }
+    ]
+  },
+  "reference": "Application logs are kept for 19 days.",
+  "mechanism": {
+    "stale": "kept for 19 days"
+  }
+}

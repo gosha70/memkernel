@@ -1,0 +1,23 @@
+{
+  "form": "<weekday>; <HH:MM, 24-hour> UTC",
+  "parts": [
+    "weekday",
+    "time"
+  ],
+  "informed": [
+    {
+      "equals": "thursday"
+    },
+    {
+      "equals": "04:40"
+    }
+  ],
+  "obsolete": [
+    {
+      "in": []
+    },
+    {
+      "in": []
+    }
+  ]
+}

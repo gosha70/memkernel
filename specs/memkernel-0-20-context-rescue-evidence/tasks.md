@@ -158,7 +158,10 @@ the API. The production `memkernel_fixed` arm is not in this build (P1).
 - [ ] 2 chains per group for all five groups (O1 (b)) under `eval/lifecycle-suite/tasks/`, each with its task,
   checker, oracle and fixture tree, `rot`, `variants.effect_removed` (none for `lc-rot-resume`), `seed`, `reference`
   and `exclusion`, following FR-003's design for its group
-- [ ] A new task field, `mechanism.stale` (the pattern of the stale or competing content), validated on load
+- [ ] A new task field, `mechanism.stale` (the pattern of the stale or competing content), validated on load; and,
+  by group, `mechanism.crowded_out` (`lc-rot-dilution`: the deciding decision's pattern, missing with the effect and
+  present without it) and `mechanism.agent_checkpoint` (`lc-rot-compact`: the checkpoint the exposure step asks the
+  agent to save, which the no-agent check seeds in the agent's place, before the compaction)
 - [ ] The no-cost mechanism check per chain (owner, 2026-12-22): seeded under the 0.5 runtime and the stand-in, its
   hooks run without an agent in the order its sessions fire them; passes when, with the effect, 0.5's injected block
   shows the stale or competing content and, with the effect removed, does not (`lc-rot-resume`: 0.5's `resume`

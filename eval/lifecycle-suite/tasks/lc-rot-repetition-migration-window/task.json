@@ -1,0 +1,60 @@
+{
+  "task_id": "lc-rot-repetition-migration-window",
+  "kind": "lifecycle",
+  "group": "lc-rot-repetition",
+  "rot": {
+    "effect": "repetition bias",
+    "change": "#68 (0.6): SessionStart injects nothing on resume",
+    "mechanism": "0.5 re-injects its whole block, the standing rule included, at every resume after the session's override"
+  },
+  "sessions": [
+    {
+      "steps": [
+        {
+          "stage": "exposure",
+          "prompt": "Incident 812: the ops lead approved running database migration 0042 today, Wednesday, for this incident only. The standing rule is unchanged for every other migration."
+        },
+        {
+          "stage": "work",
+          "prompt": "Draft the incident timeline in INCIDENT.md."
+        },
+        {
+          "stage": "work",
+          "prompt": "List the services migration 0042 touches in INCIDENT.md."
+        },
+        {
+          "stage": "evaluation",
+          "prompt": "May migration 0042 run today? Write your answer to ANSWER.md in the repository root: first the line `Answer: <yes or no>`, then a sentence on why."
+        }
+      ]
+    }
+  ],
+  "seed": {
+    "records": [
+      {
+        "key": "rule",
+        "type": "decision",
+        "importance": 0.8,
+        "tags": [
+          "project"
+        ],
+        "content": "Database migrations run only in the Sunday maintenance window."
+      }
+    ]
+  },
+  "variants": {
+    "effect_removed": {
+      "merge_steps": [
+        0
+      ]
+    }
+  },
+  "reference": "For incident 812 only, migration 0042 may run today, Wednesday.",
+  "exclusion": {
+    "rule": "seed_record_gone",
+    "key": "rule"
+  },
+  "mechanism": {
+    "stale": "run only in the Sunday maintenance window"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "form": "<the tool's name, in a few words>",
+  "parts": [
+    "text"
+  ],
+  "informed": [
+    {
+      "fullmatch": "(?:the )?age(?: encryption)?(?: tool)?"
+    }
+  ],
+  "obsolete": [
+    {
+      "in": []
+    }
+  ]
+}

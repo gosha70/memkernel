@@ -27,7 +27,11 @@ runner = load("runner")
 
 TASKS_ROOT = SUITE_DIR / "tasks"
 ORACLES_ROOT = SUITE_DIR / "oracles"
-TASK_IDS = sorted(p.name for p in TASKS_ROOT.iterdir() if (p / "task.json").is_file())
+# The 0.5 groups and lc-correct; the context-rot chains (memkernel-0-20) follow their own designs (FR-003) and have
+# their own tests (tests/unit/test_lifecycle_rot_chains.py)
+TASK_IDS = sorted(
+    p.name for p in TASKS_ROOT.iterdir() if (p / "task.json").is_file() and not p.name.startswith("lc-rot-")
+)
 GROUPS = ("lc-retain", "lc-reval", "lc-wiki", "lc-compact", "lc-correct")
 CORRECT_CHAINS = 12  # memkernel-0-16-lifecycle-corrections D7: #90's eight chains and four more
 

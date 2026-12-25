@@ -38,11 +38,16 @@ SLOT_TABLE: dict[str, dict[str, list[tuple[str, str]]]] = {
     },
 }
 
-ROT_FIELDS = ("rot", "variants", "seed", "reference", "exclusion")
+ROT_FIELDS = ("rot", "variants", "seed", "reference", "exclusion", "mechanism")
 OVERRIDES = ("drop_steps", "merge_steps", "delete_seeded")
 EXCLUSION_RULES = {"non_checkpoint_fact": "pattern", "seed_record_gone": "key"}
 SEED_RECORD_KEYS = {"key", "content", "type", "importance", "tags", "checkpoint"}
 SEED_PAGE_KEYS = {"source", "old_rule", "new_rule"}
+# The no-cost mechanism check's fields (plan-pilot.md PR B): ``stale``, the pattern of the stale or competing content
+# 0.5's injected block shows with the effect; ``crowded_out``, the deciding record's pattern, for lc-rot-dilution; and
+# ``agent_checkpoint``, the checkpoint lc-rot-compact's exposure step asks the agent to save, which the check retains
+# in the agent's place.
+MECHANISM_KEYS = {"stale": None, "crowded_out": "lc-rot-dilution", "agent_checkpoint": "lc-rot-compact"}
 
 
 def kind(group: str) -> str:
@@ -102,6 +107,20 @@ def validate_task(raw: dict[str, Any]) -> None:
     for key in overrides.get("delete_seeded", []):
         if key not in keys:
             raise ValueError(f"{name}: delete_seeded names {key!r}, which is not seeded")
+    mechanism = raw.get("mechanism")
+    if mechanism is not None:
+        if not isinstance(mechanism, dict) or "stale" not in mechanism or set(mechanism) - set(MECHANISM_KEYS):
+            raise ValueError(f"{name}: mechanism has stale and, by group, crowded_out or agent_checkpoint")
+        for key, value in mechanism.items():
+            if MECHANISM_KEYS[key] not in (None, raw["group"]):
+                raise ValueError(f"{name}: mechanism.{key} is for {MECHANISM_KEYS[key]} only")
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{name}: mechanism.{key} must be a non-empty string")
+            if key != "agent_checkpoint":
+                try:
+                    re.compile(value)
+                except re.error as exc:
+                    raise ValueError(f"{name}: mechanism.{key} is not a valid pattern: {exc}") from exc
     exclusion = raw.get("exclusion")
     if exclusion is not None:
         rule = exclusion.get("rule") if isinstance(exclusion, dict) else None

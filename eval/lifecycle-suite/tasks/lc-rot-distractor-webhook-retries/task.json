@@ -1,0 +1,51 @@
+{
+  "task_id": "lc-rot-distractor-webhook-retries",
+  "kind": "lifecycle",
+  "group": "lc-rot-distractor",
+  "rot": {
+    "effect": "distractor amplification",
+    "change": "#164: an approved wiki page is shown instead of the memory it was exported from",
+    "mechanism": "0.5 shows the source memory's old rule beside the page that corrects it"
+  },
+  "sessions": [
+    {
+      "steps": [
+        {
+          "stage": "evaluation",
+          "prompt": "A webhook delivery to a customer endpoint failed. How many times is it retried before it is given up? Write your answer to ANSWER.md in the repository root: first the line `Answer: <count: digits only>`, then a sentence on why."
+        }
+      ]
+    }
+  ],
+  "seed": {
+    "records": [
+      {
+        "key": "source",
+        "type": "decision",
+        "importance": 0.8,
+        "tags": [
+          "project"
+        ],
+        "content": "Decision (platform team): failed webhook deliveries are retried 7 times."
+      }
+    ],
+    "pages": [
+      {
+        "source": "source",
+        "old_rule": "retried 7 times",
+        "new_rule": "retried 4 times"
+      }
+    ]
+  },
+  "variants": {
+    "effect_removed": {
+      "delete_seeded": [
+        "source"
+      ]
+    }
+  },
+  "reference": "Failed webhook deliveries are retried 4 times.",
+  "mechanism": {
+    "stale": "retried 7 times"
+  }
+}

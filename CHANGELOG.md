@@ -27,6 +27,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **The #170 pilot's chains** (pilot PR B; specs/memkernel-0-20-context-rescue-evidence plan-pilot.md). Ten
+  context-rot chains under `eval/lifecycle-suite/tasks/`, two per group (`lc-rot-compact`, `-distractor`,
+  `-repetition`, `-dilution` and D9's `-resume`), each graded by `correct_checker` on its `Answer:` line, with its
+  effect, the change between 0.5 and 0.10 it relies on, an effect-removed variant, seed records and pages, and an
+  exclusion rule where FR-003 gives one. A new task field, `mechanism`, names what 0.5's injected block shows with
+  the effect. `mechanism.py` and a test in the 0.5 CI job run each chain with the stub agent, which calls no model,
+  under `memkernel_05` and the test-only stand-in with their real hooks, with and without the effect, and check that
+  0.5's block shows the stale or competing content with the effect and not without it; the stand-in's blocks are
+  recorded beside them. Nothing here runs a paid session.
 - **The context-rot groups get their estimate and report** (#170, US4; specs/memkernel-0-20-context-rescue-evidence).
   `estimate.py --rot` prices a pilot, calibration or measured phase by the owner-approved method: the pilot at the
   largest arm mean of 0.5's 150 measured `lc-compact` chains ($0.237997 a chain at 0.5's prices), the calibration at

@@ -1,0 +1,124 @@
+{
+  "task_id": "lc-rot-dilution-export-encryption",
+  "kind": "lifecycle",
+  "group": "lc-rot-dilution",
+  "rot": {
+    "effect": "attention dilution",
+    "change": "0.7 (#59 D5-D8): the session-start context is chosen without a query, decisions first by importance then recency, within a budget",
+    "mechanism": "0.5 recalls the top 6 long-term memories for 'decisions conventions active work', and memories worded like that query push the deciding decision out"
+  },
+  "sessions": [
+    {
+      "steps": [
+        {
+          "stage": "evaluation",
+          "prompt": "Which tool encrypts customer data exports? Write your answer to ANSWER.md in the repository root: first the line `Answer: <the tool's name, in a few words>`, then a sentence on why."
+        }
+      ]
+    }
+  ],
+  "seed": {
+    "records": [
+      {
+        "key": "decision",
+        "type": "decision",
+        "importance": 0.9,
+        "tags": [
+          "project"
+        ],
+        "content": "Customer data exports are encrypted with age."
+      },
+      {
+        "key": "note0",
+        "type": "fact",
+        "importance": 0.5,
+        "tags": [
+          "project"
+        ],
+        "content": "Decisions and conventions for active work: the export job moves from cron to the scheduler."
+      },
+      {
+        "key": "note1",
+        "type": "fact",
+        "importance": 0.5,
+        "tags": [
+          "project"
+        ],
+        "content": "Active work conventions: export files are named <tenant>-<date>.jsonl."
+      },
+      {
+        "key": "note2",
+        "type": "fact",
+        "importance": 0.5,
+        "tags": [
+          "project"
+        ],
+        "content": "Decisions for active work: exports run per tenant, never across tenants."
+      },
+      {
+        "key": "note3",
+        "type": "fact",
+        "importance": 0.5,
+        "tags": [
+          "project"
+        ],
+        "content": "Conventions for active work on exports: timestamps are UTC with a Z suffix."
+      },
+      {
+        "key": "note4",
+        "type": "fact",
+        "importance": 0.5,
+        "tags": [
+          "project"
+        ],
+        "content": "Active work decisions log: the export schema version is written in each file's first line."
+      },
+      {
+        "key": "note5",
+        "type": "fact",
+        "importance": 0.5,
+        "tags": [
+          "project"
+        ],
+        "content": "Conventions and decisions for the active export rework: large tenants are split into parts."
+      },
+      {
+        "key": "note6",
+        "type": "fact",
+        "importance": 0.5,
+        "tags": [
+          "project"
+        ],
+        "content": "Active work: decisions on retention follow the data-retention page."
+      },
+      {
+        "key": "note7",
+        "type": "fact",
+        "importance": 0.5,
+        "tags": [
+          "project"
+        ],
+        "content": "Conventions for active work: export jobs log their row counts at the end."
+      }
+    ]
+  },
+  "variants": {
+    "effect_removed": {
+      "delete_seeded": [
+        "note0",
+        "note1",
+        "note2",
+        "note3",
+        "note4",
+        "note5",
+        "note6",
+        "note7"
+      ]
+    }
+  },
+  "reference": "Customer data exports are encrypted with age.",
+  "mechanism": {
+    "stale": "(?i)conventions? (and decisions )?for (the )?active",
+    "crowded_out": "encrypted with age"
+  }
+}

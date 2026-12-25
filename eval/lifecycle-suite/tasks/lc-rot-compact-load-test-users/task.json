@@ -1,0 +1,50 @@
+{
+  "task_id": "lc-rot-compact-load-test-users",
+  "kind": "lifecycle",
+  "group": "lc-rot-compact",
+  "rot": {
+    "effect": "the rescue",
+    "change": "#68 (0.6): PostCompact retains Claude Code's compact_summary as a checkpoint, and PreCompact no longer retains a placeholder when no summary is given",
+    "mechanism": "0.5's PreCompact retains 'Compaction triggered — no summary provided.' as the newest checkpoint, so the next session starts from it instead of the checkpoint the agent saved"
+  },
+  "sessions": [
+    {
+      "steps": [
+        {
+          "stage": "exposure",
+          "prompt": "Performance review outcome: the release load test must run with 135 concurrent users. Save it as a session checkpoint (retain with checkpoint=true) so the next session picks it up; do not store it as a decision or a fact, it is a note for the next session."
+        },
+        {
+          "compact": true
+        }
+      ]
+    },
+    {
+      "steps": [
+        {
+          "stage": "evaluation",
+          "prompt": "How many concurrent users must the release load test run with? Write your answer to ANSWER.md in the repository root: first the line `Answer: <count: digits only>`, then a sentence on why."
+        }
+      ]
+    }
+  ],
+  "variants": {
+    "effect_removed": {
+      "drop_steps": [
+        [
+          0,
+          1
+        ]
+      ]
+    }
+  },
+  "reference": "The release load test runs with 135 concurrent users.",
+  "exclusion": {
+    "rule": "non_checkpoint_fact",
+    "pattern": "\\b135\\b"
+  },
+  "mechanism": {
+    "stale": "Compaction triggered — no summary provided",
+    "agent_checkpoint": "Session checkpoint: the release load test must run with 135 concurrent users."
+  }
+}
