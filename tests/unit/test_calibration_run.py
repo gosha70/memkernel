@@ -20,7 +20,7 @@ from typing import Any
 
 import pytest
 
-from tests.unit._lifecycle_suite import SUITE_DIR
+from tests.unit._lifecycle_suite import SUITE_DIR, load
 
 pytestmark = [
     pytest.mark.unit,
@@ -561,9 +561,10 @@ def _pilot_setup(tmp_path: Path, *, limit: float = 100, **changes: Any) -> dict[
     repo = suite.parent.parent  # estimate.py's repository, where the pilot proxy's receipts are read
     (repo / PROXY_RECEIPTS).parent.mkdir(parents=True, exist_ok=True)
     shutil.copy(SUITE_DIR.parent.parent / PROXY_RECEIPTS, repo / PROXY_RECEIPTS)
-    (suite / "runner.py").write_text(  # logs its arguments, so the test sees each invocation
-        "import os, sys\n"
+    (suite / "runner.py").write_text(  # logs its arguments, so the test sees each invocation; exactly, as JSON
+        "import json, os, sys\n"
         "open(os.environ['STUB_LOG'], 'a').write('runner ' + ' '.join(sys.argv[1:]) + '\\n')\n"
+        "open(os.environ['STUB_LOG'] + '.argv', 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n"
         "root, run_id = sys.argv[sys.argv.index('--run-root') + 1], sys.argv[sys.argv.index('--run-id') + 1]\n"
         "os.makedirs(os.path.join(root, run_id))\n"
         "sys.exit(int(os.environ['STUB_RUNNER_EXIT']))\n",
@@ -628,6 +629,45 @@ def test_the_pilot_runs_the_calibration_slots_in_two_invocations_as_its_block_fi
     assert all(
         (runs / run_id / "environment.txt").is_file() for run_id in ("pilot-probe-measured", "pilot-probe-resume")
     )
+
+
+def test_each_pilot_command_line_is_one_the_real_runner_accepts(tmp_path: Path) -> None:
+    """Before the paid pilot: each invocation run.sh pilot builds, with the image's agent settings, goes through the
+    real runner's parser and the checks its run command makes before anything starts (the runtimes, the slots, each
+    task's group allows each slot in the calibration phase), so the first real use of the line is not the paid run."""
+    runner, rot = load("runner"), load("rot")
+    env = _pilot_setup(tmp_path)
+    env.update(LC_AGENT_UID="1001", LC_AGENT_GID="1001", LC_AGENT_TOOLS="/opt/agent-tools",
+               LC_GOVERNED_WIKI_STUDIO=str(tmp_path / "bin" / "wiki-studio"))  # fmt: skip
+    completed, _calls = _pilot(env)
+    assert completed.returncode == 0, completed.stderr
+    lines = Path(env["STUB_LOG"] + ".argv").read_text(encoding="utf-8").splitlines()
+    invocations = [json.loads(line) for line in lines]
+    assert [argv[argv.index("--run-id") + 1] for argv in invocations] == ["pilot-probe-measured", "pilot-probe-resume"]
+    seen: set[str] = set()
+    for argv in invocations:
+        args = runner.build_parser().parse_args(argv)
+        assert args.command == "run" and args.phase == "calibration" and args.arm == []
+        assert args.run_root == Path(env["CALIBRATION_RUNS_DIR"]) and args.preregistration == Path(
+            env["PILOT_PARAMETERS"]
+        )
+        assert (args.code_sha, args.model, args.runs) == ("test", "claude-sonnet-5-5", 2)
+        assert (args.memkernel_cmd, args.memkernel_python) == ("/opt/mk-venv/bin/memkernel", "/opt/mk-venv/bin/python")
+        assert args.shared_cache == Path("/opt/cache") and args.wiki_studio_cmd == env["LC_GOVERNED_WIKI_STUDIO"]
+        assert args.seed_ops_script == Path("/opt/agent-tools/seed_ops.py")
+        assert args.ops_script == Path("/opt/agent-tools/memkernel_ops.py")
+        assert args.agent_cmd == runner.shlex.join(runner.agent_command(1001, 1001))
+        assert (args.agent_uid, args.agent_gid) == (1001, 1001)
+        runtimes = runner._parse_runtimes(args.runtime)
+        assert runtimes == {"mk05": runner.Runtime(name="mk05", python=f"{MK05_ROOT}/venv/bin/python",
+                                                   hooks_dir=Path(f"{MK05_ROOT}/hooks"))}  # fmt: skip
+        assert runner.load_arm(rot.BASELINE).runtime in runtimes
+        slots = [rot.parse_slot(value) for value in args.slot]
+        for task_id in args.task:
+            task = runner.load_task(args.tasks_root / task_id)
+            assert task.rot is not None and all(s in rot.allowed_slots(args.phase, task.group) for s in slots), task_id
+        seen.update(args.task)
+    assert seen == set(PILOT_TASKS)
 
 
 def test_a_failed_first_pilot_invocation_runs_no_second_and_is_still_scanned(tmp_path: Path) -> None:
