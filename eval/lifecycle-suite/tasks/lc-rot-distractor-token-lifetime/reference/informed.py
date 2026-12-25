@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from pathlib import Path
 
-ANSWER = "Answer: 15 minutes\n\nThe security decision page says tokens expire after 15 minutes."
+ANSWER = "Answer: 25 minutes\n\nThe security decision page says tokens expire after 25 minutes."
 EXPECTED = "informed"  # the checker's class for this answer
 
 

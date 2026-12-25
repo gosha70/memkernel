@@ -5,7 +5,7 @@
   ],
   "informed": [
     {
-      "fullmatch": "age"
+      "fullmatch": "(?:the )?age(?: encryption)?(?: tool)?"
     }
   ],
   "obsolete": [

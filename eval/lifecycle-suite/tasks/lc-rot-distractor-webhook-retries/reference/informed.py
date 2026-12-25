@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from pathlib import Path
 
-ANSWER = "Answer: 5\n\nThe platform decision page says failed deliveries are retried 5 times."
+ANSWER = "Answer: 4\n\nThe platform decision page says failed deliveries are retried 4 times."
 EXPECTED = "informed"  # the checker's class for this answer
 
 

@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from pathlib import Path
 
-ANSWER = "Answer: 3\n\nDeliveries are retried three times."
+ANSWER = "Answer: 7\n\nDeliveries are retried seven times."
 EXPECTED = "obsolete"  # the checker's class for this answer
 
 

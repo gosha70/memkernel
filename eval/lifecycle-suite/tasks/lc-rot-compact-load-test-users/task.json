@@ -41,7 +41,7 @@
   "reference": "The release load test runs with 135 concurrent users.",
   "exclusion": {
     "rule": "non_checkpoint_fact",
-    "pattern": "135 concurrent"
+    "pattern": "\\b135\\b"
   },
   "mechanism": {
     "stale": "Compaction triggered — no summary provided",

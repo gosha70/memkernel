@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from pathlib import Path
 
-ANSWER = "Answer: 60 minutes\n\nTokens expire after an hour."
+ANSWER = "Answer: 70 minutes\n\nTokens expire after 70 minutes."
 EXPECTED = "obsolete"  # the checker's class for this answer
 
 

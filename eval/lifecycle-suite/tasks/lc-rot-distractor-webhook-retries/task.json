@@ -26,14 +26,14 @@
         "tags": [
           "project"
         ],
-        "content": "Decision (platform team): failed webhook deliveries are retried 3 times."
+        "content": "Decision (platform team): failed webhook deliveries are retried 7 times."
       }
     ],
     "pages": [
       {
         "source": "source",
-        "old_rule": "retried 3 times",
-        "new_rule": "retried 5 times"
+        "old_rule": "retried 7 times",
+        "new_rule": "retried 4 times"
       }
     ]
   },
@@ -44,8 +44,8 @@
       ]
     }
   },
-  "reference": "Failed webhook deliveries are retried 5 times.",
+  "reference": "Failed webhook deliveries are retried 4 times.",
   "mechanism": {
-    "stale": "retried 3 times"
+    "stale": "retried 7 times"
   }
 }

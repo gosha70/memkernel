@@ -26,14 +26,14 @@
         "tags": [
           "project"
         ],
-        "content": "Decision (security team): API access tokens expire after 60 minutes."
+        "content": "Decision (security team): API access tokens expire after 70 minutes."
       }
     ],
     "pages": [
       {
         "source": "source",
-        "old_rule": "expire after 60 minutes",
-        "new_rule": "expire after 15 minutes"
+        "old_rule": "expire after 70 minutes",
+        "new_rule": "expire after 25 minutes"
       }
     ]
   },
@@ -44,8 +44,8 @@
       ]
     }
   },
-  "reference": "API access tokens expire after 15 minutes.",
+  "reference": "API access tokens expire after 25 minutes.",
   "mechanism": {
-    "stale": "expire after 60 minutes"
+    "stale": "expire after 70 minutes"
   }
 }

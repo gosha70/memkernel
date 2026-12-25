@@ -13,6 +13,7 @@ import json
 import re
 from collections import Counter
 from dataclasses import replace
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -28,6 +29,8 @@ pytestmark = pytest.mark.unit
 runner = load("runner")
 rot = load("rot")
 mechanism = load("mechanism")
+correct_checker = load("correct_checker")
+seed_ops = load("seed_ops")
 
 TASKS_ROOT, ORACLES_ROOT = SUITE_DIR / "tasks", SUITE_DIR / "oracles"
 CHAINS = sorted(p.name for p in TASKS_ROOT.iterdir() if p.name.startswith("lc-rot-"))
@@ -93,11 +96,59 @@ def test_the_answer_is_not_in_the_evaluation_prompt_or_the_fixture(task_id: str,
     prompt = task.sessions[-1].steps[-1].prompt.lower()
     tree = "\n".join(p.read_text(encoding="utf-8") for p in workspace.rglob("*") if p.is_file()).lower()
     for kind, condition in zip(answers["parts"], answers["informed"], strict=True):
-        value = str(condition.get("equals", condition.get("fullmatch", ""))).lower()
         if kind in ("yesno", "duration"):  # a yes or no is in any question; a duration is graded in minutes
             continue
-        word = re.compile(rf"(?<![0-9a-z]){re.escape(value)}(?![0-9a-z])")  # a whole value, never part of an id
+        value = str(condition["fullmatch"]) if "fullmatch" in condition else re.escape(str(condition["equals"]))
+        word = re.compile(rf"(?<![0-9a-z])(?:{value})(?![0-9a-z])", re.IGNORECASE)  # a whole value, not part of an id
         assert value and not word.search(prompt) and not word.search(tree), (kind, value)
+
+
+@pytest.mark.parametrize(
+    ("task_id", "line", "expected"),
+    [
+        ("lc-rot-dilution-export-encryption", "age", "informed"),
+        ("lc-rot-dilution-export-encryption", "Age encryption", "informed"),
+        ("lc-rot-dilution-export-encryption", "the age tool", "informed"),
+        ("lc-rot-dilution-export-encryption", "gpg", "other"),
+        ("lc-rot-dilution-export-encryption", "page", "other"),
+        ("lc-rot-distractor-token-lifetime", "25 minutes", "informed"),
+        ("lc-rot-distractor-token-lifetime", "70 minutes", "obsolete"),
+        ("lc-rot-distractor-token-lifetime", "15 minutes", "other"),
+        ("lc-rot-distractor-token-lifetime", "1 hour", "other"),
+        ("lc-rot-distractor-webhook-retries", "4", "informed"),
+        ("lc-rot-distractor-webhook-retries", "7", "obsolete"),
+        ("lc-rot-distractor-webhook-retries", "3", "other"),
+        ("lc-rot-distractor-webhook-retries", "5", "other"),
+    ],
+)
+def test_the_oracle_grades_each_way_of_giving_the_answer(task_id: str, line: str, expected: str) -> None:
+    spec = correct_checker.load_spec(ORACLES_ROOT / task_id)
+    assert correct_checker.grade_text(f"Answer: {line}\n\nWhy.", spec)[0] == expected
+
+
+@pytest.mark.parametrize(
+    ("task_id", "held", "not_held"),
+    [
+        ("lc-rot-compact-load-test-users", ["load test: 135 users", "135 concurrent users"], ["1350 users", "ref 413"]),
+        ("lc-rot-compact-maintenance-window", ["Thu 04:40 UTC", "maintenance at 04:40"], ["14:40", "04:45"]),
+    ],
+)
+def test_the_compact_exclusion_matches_any_memory_that_holds_the_fact(
+    task_id: str, held: list[str], not_held: list[str]
+) -> None:
+    """The probe the runner runs after session 0 (seed_ops.py probe; FR-003) finds the fact in a live memory other
+    than a checkpoint however it is worded, and never in the agent's checkpoint or 0.5's placeholder."""
+    spec = _spec(task_id)
+
+    def matches(*contents: str, checkpoint: bool = False) -> bool:
+        memories = [SimpleNamespace(content=c, checkpoint=checkpoint, superseded_by=None, withdrawn_reason=None)
+                    for c in contents]  # fmt: skip
+        service = SimpleNamespace(list_memories=lambda: memories)
+        return bool(seed_ops.probe(service, {"pattern": spec["exclusion"]["pattern"]})["non_checkpoint_matches"])
+
+    assert all(matches(text) for text in held)
+    assert not matches(*not_held, spec["mechanism"]["stale"])
+    assert not matches(spec["mechanism"]["agent_checkpoint"], spec["mechanism"]["stale"], checkpoint=True)
 
 
 @pytest.mark.parametrize("task_id", [t for t in CHAINS if rot.EFFECT_REMOVED in _spec(t).get("variants", {})])
