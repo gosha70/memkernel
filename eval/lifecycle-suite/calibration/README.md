@@ -341,6 +341,25 @@ limit, as for the measured run. There is no #17 announcement: that is the measur
 run and qualify the chains: `qualify.py --receipts <the run's receipts.jsonl> --runs <R_cal> --out
 calibrated.json`.
 
+### The #170 pilot (plan-pilot.md step 5)
+
+After the owner approves the pilot's parameter block (plan-pilot.md step 4, O3), it is committed as
+`eval/lifecycle-suite/pilot/pilot-parameters.md` on top of the image's commit, and that commit's SHA is then
+committed in `eval/lifecycle-suite/pilot/PARAMETERS_COMMIT`. Build the image at the commit before the block, then:
+
+```bash
+git switch main && git pull          # HEAD must hold eval/lifecycle-suite/pilot/PARAMETERS_COMMIT
+caffeinate -i $V pilot
+```
+
+`$V pilot` refuses unless the commit the marker names adds only the parameter block to the image's commit. It prints
+the commit and the block's sha256, copies the block into the VM and mounts it read-only at
+`/prereg/pilot-parameters.md`, where `run.sh pilot` reads it. After you type `pilot`, it asks for the key, the
+workspace ID and the workspace's spend limit, and `run.sh pilot` checks the block and prices it before the key is
+used. Then fetch the two runs (`<run>-measured`, `<run>-resume`), concatenate their `receipts.jsonl` into one file,
+and qualify the chains: `qualify.py --rot --receipts <the concatenated file> --runs 2 --out qualified.json`. Both
+receipts files are committed with the result.
+
 ### The lc-correct measured run (#168 step 8)
 
 It runs as the measured run below, with `$V measure-lc-correct URL` in place of `$V measure URL`. The

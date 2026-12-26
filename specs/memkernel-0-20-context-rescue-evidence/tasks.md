@@ -186,6 +186,13 @@ the API. The production `memkernel_fixed` arm is not in this build (P1).
   and both files are committed with the result (owner, 2026-12-23): already so since PR A (the 0.5 job's real
   calibration test concatenates the two files); `run.sh pilot` names them `<run>-measured` and `<run>-resume`
 
+## US8: `vm.sh pilot` (the owner, 2026-12-25)
+- [x] `vm.sh pilot`: the parameter block from the commit `eval/lifecycle-suite/pilot/PARAMETERS_COMMIT` names,
+  refused unless that commit adds only `pilot/pilot-parameters.md` to the image's commit (as `calibrate-lc-correct`);
+  copied into the VM and mounted read-only at `/prereg`; the key, workspace ID and spend limit at hidden prompts;
+  started only once `pilot` is typed
+- [x] Tests for its copy and its refusals, as for `calibrate-lc-correct` (`tests/unit/test_calibration_vm.py`)
+
 ## Pilot gates (owner)
 - [ ] O3: the price vector for `claude-sonnet-5-5` with its date, the allowance and the spend limit; then the
   pilot's parameter block, priced by `estimate.py --rot`
