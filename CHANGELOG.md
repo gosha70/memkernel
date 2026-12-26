@@ -27,6 +27,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **The #170 pilot's image and `run.sh pilot`** (pilot PR C; specs/memkernel-0-20-context-rescue-evidence
+  plan-pilot.md). The calibration image installs the `memkernel_05` runtime (0.5.0rc1 at `641a508`) in `/opt/mk05`
+  from its committed pins: `build.sh` stages the pinned files on the host (`install_runtime_mk05.sh --files-only`)
+  and the Dockerfile checks them again and installs the venv from them (`--from-files`), torch the CPU build in both
+  venvs. `seed_ops.py` is in the agent tools, and its probe reports the uid it ran as. `run.sh pilot` reads the pilot's
+  parameter block from `/prereg`, refuses before the key unless it is the pilot's, names the image's Claude Code
+  version and the entered spend limit, and its estimate fits the limit, then runs the calibration slots in two
+  runner invocations (the measured groups, then `lc-rot-resume`) and scans both. The rot parameter block now
+  requires `claude_code_version`, and `estimate.py --rot` gains `--phase`, `--claude-code-version` and
+  `--runner-args --invocation measured|resume`. `run.sh demo` checks the 0.5 runtime's pin, its hooks as the agent
+  user, and a pilot chain seeded on it as the grader. No run was made and nothing was spent.
 - **The #170 pilot's chains** (pilot PR B; specs/memkernel-0-20-context-rescue-evidence plan-pilot.md). Ten
   context-rot chains under `eval/lifecycle-suite/tasks/`, two per group (`lc-rot-compact`, `-distractor`,
   `-repetition`, `-dilution` and D9's `-resume`), each graded by `correct_checker` on its `Answer:` line, with its

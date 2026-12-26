@@ -524,3 +524,33 @@ def test_each_pilot_chains_mechanism_bites_under_0_5_and_the_blocks_are_recorded
         Path(target).write_text("\n".join(report) + "\n", encoding="utf-8")
     assert invalid == [], invalid
     assert failures == [], failures
+
+
+def test_run_sh_demo_checks_the_0_5_runtime_its_hooks_and_a_seeding_on_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """plan-pilot.md PR C (US7): the demo's 0.5 checks (runner.mk05_demo), as the image runs them, here without its
+    agent and grader users: the runtime's pin, its real hooks fired by the stub agent in one chain, each exiting 0,
+    and a pilot chain seeded on it with no agent, matching both manifests."""
+    monkeypatch.setattr(runner, "_inside_checkout", lambda path: False)
+    monkeypatch.setenv("HF_HOME", os.environ.get("HF_HOME") or str(Path.home() / ".cache" / "huggingface"))
+    (tmp_path / "runs").mkdir()
+    cfg = runner.RunConfig(
+        run_root=tmp_path / "runs",
+        run_id="demo",
+        phase="demo",
+        model="stub",
+        code_sha="demo",
+        preregistration_sha256=None,
+        agent_cmd=(sys.executable, str(SUITE_DIR / "stub_agent.py")),
+        memkernel_cmd="stub-memkernel",
+        memkernel_python=sys.executable,
+        tasks_root=SUITE_DIR / "fixtures" / "demo-tasks",
+        oracles_root=SUITE_DIR / "fixtures" / "demo-oracles",
+        timeout_s=600.0,
+    )
+    lines, failures = runner.mk05_demo(cfg, Path(str(MK05_ROOT)))
+    assert failures == [], failures
+    assert len(lines) == 3 and "matches its pin (memkernel 0.5.0rc1)" in lines[0], lines
+    assert all(event in lines[1] for event in ("SessionStart", "PreCompact", "PostCompact")), lines[1]
+    assert f"{runner.MK05_DEMO_SEED_TASK} seeded on the 0.5 runtime as uid {os.geteuid()}" in lines[2]

@@ -42,6 +42,14 @@ its CUDA packages. It also holds pinned tools:
   `/opt/ws-governed-venv`, which `run.sh` passes to the runner (`--wiki-studio-cmd`). A paid run refuses to start
   unless both report 0.10.0 (specs/memkernel-0-16-lifecycle-corrections C2; #168 step 0)
 - memkernel and its embedding model, downloaded at build time
+- the `memkernel_05` runtime (#170): memkernel 0.5.0rc1 at `641a508` in `/opt/mk05`, with its own venv and the three
+  hook scripts from that commit. `build.sh` stages its files from the pinned commit with
+  `install_runtime_mk05.sh --files-only` (the image's tree has no history, so the build needs a full clone) and
+  hands them to the build as the `mk05` context; the Dockerfile checks each against
+  `arms/memkernel_05/config.frozen.json` again and installs the venv only from them, its torch the CPU build from
+  `requirements-torch-cpu.txt`. Its hooks are readable by `agent`, its venv by `agent` and `grader`, and the
+  build fails if either venv's torch is a CUDA build. `seed_ops.py`, the rot groups' seeding helper, is in
+  `/opt/agent-tools`
 
 **What the agent can read** (the #90 review). The container starts as root, the harness. Each session runs as
 the unprivileged `agent` user, in `/runs/<run>/sessions/<random>/`, a folder named after neither the task nor the
@@ -63,7 +71,9 @@ open files the agent wrote. Each session's hook ledger is kept outside the sessi
   it reaches;
 - the probe leaves two processes running (one detached), and the demo fails if either survives the session;
 - the memkernel arm's real hooks run as `agent` and must all exit 0;
-- a grading probe must report the `grader` uid.
+- a grading probe must report the `grader` uid;
+- the 0.5 runtime matches its pin, its real hooks run as `agent` in one chain and all exit 0, and a pilot chain
+  (`lc-rot-distractor-token-lifetime`) seeds on it as `grader`, matching both of its manifests.
 Inside the container, the agent sees only `/runs`. The API key arrives when the
 container starts and is never built into the image.
 
@@ -133,6 +143,19 @@ Entry point modes (`run.sh`):
       `claude` by mistake, but not a deliberately disguised one.
     - **What it shows:** a stub run checks the plumbing only. Whether Claude Code loads `CLAUDE.md` is established
       only by the real two-session run.
+
+- **`pilot`:** the #170 context-rot pilot (specs/memkernel-0-20-context-rescue-evidence plan-pilot.md), as its
+  parameter block mounted at `/prereg/pilot-parameters.md` fixes it. Before the key is used, `estimate.py --rot`
+  refuses a block that is not `phase: pilot`, lacks a field of `ROT_REQUIRED`, names an image other than this one's
+  `claude --version`, or names a spend limit other than the one entered; it then prices the pilot by G1's approved
+  method and refuses when the estimate plus 30 percent exceeds the limit. Then `preflight` and two runner
+  invocations, each `--phase calibration --preregistration FILE` with the calibration's slots and `memkernel_05`
+  on `/opt/mk05` (`--runtime mk05=...`): the four measured groups (`informed_rot:with_effect`,
+  `memkernel_05:with_effect`, `memkernel_05:effect_removed`) as `<run>-measured`, then `lc-rot-resume`
+  (`informed_rot:with_effect`, `memkernel_05:with_effect`) as `<run>-resume`, since a run's slots must suit every task
+  in it. The second does not start when the first fails. `scan_secrets.py` scans both, as for `calibrate`.
+  `qualify.py --rot` reads the two runs' receipts files concatenated into one, and both files are committed with its
+  result.
 
 The run must print no `WARNING: image paths overridden` line, and the run
 directory must contain no `overrides.txt`. Those overrides exist for the

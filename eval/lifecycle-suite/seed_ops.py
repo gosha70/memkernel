@@ -31,6 +31,7 @@ import hashlib
 import importlib.util
 import inspect
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -188,6 +189,7 @@ def probe(service: Any, spec: dict[str, Any]) -> dict[str, Any]:
         "records": {key: _state(service, ref) for key, ref in spec.get("records", {}).items()},
         "pages": pages,
         "non_checkpoint_matches": matches,
+        "uid": os.geteuid(),  # the image's grader, when the harness runs it as the grader (run.sh demo checks it)
     }
 
 
