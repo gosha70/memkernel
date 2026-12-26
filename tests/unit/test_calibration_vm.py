@@ -972,6 +972,73 @@ def test_calibrate_lc_correct_refuses_anything_but_the_preregistered_run(
     assert "/prereg:ro" not in (log.read_text(encoding="utf-8") if log.exists() else "")
 
 
+def _pilot_checkout(tmp_path: Path, *, extra: str | None = None) -> tuple[Path, str, str]:
+    """The freeze, then a commit adding pilot/pilot-parameters.md (plus ``extra``), then pilot/PARAMETERS_COMMIT."""
+    repo = _wiring_checkout(tmp_path)
+    freeze = _head(repo)
+    (repo / "pilot").mkdir()
+    (repo / "pilot" / "pilot-parameters.md").write_text("# Pilot\n\n```json\n{}\n```\n", encoding="utf-8")
+    if extra:
+        (repo / extra).write_text("not allowed with the parameter block\n", encoding="utf-8")
+    _commit(repo)
+    block = _head(repo)
+    (repo / "pilot" / "PARAMETERS_COMMIT").write_text(block + "\n", encoding="utf-8")
+    _commit(repo)
+    return repo, freeze, block
+
+
+def _run_pilot(env: dict[str, str], repo: Path, image_commit: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["bash", str(repo / "calibration" / "vm.sh"), "pilot"],
+        env={**env, "HOME": str(repo.parent), "STUB_CODE_SHA": image_commit},
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="the pilot reads its parameter block from a git commit")
+def test_pilot_copies_the_parameter_block_its_marker_names(tmp_path: Path) -> None:
+    """#170 (plan-pilot.md step 5): the pilot runs the committed block, frozen like the lc-correct calibration, at
+    /prereg/pilot-parameters.md, where run.sh pilot reads it."""
+    env = _load_env(tmp_path, selected=IMAGE_ID)
+    _host_block(env)
+    repo, freeze, block = _pilot_checkout(tmp_path)
+    result = _run_pilot(env, repo, freeze)  # goes on to ask for typing 'pilot', which a test cannot do
+    assert f"image code: {freeze}" in result.stdout
+    assert f"pilot parameters: commit {block}, sha256 " in result.stdout
+    copied = Path(env["STUB_GUEST_HOME"]) / "prereg" / "pilot-parameters.md"
+    source = repo / "pilot" / "pilot-parameters.md"
+    assert copied.read_text(encoding="utf-8") == source.read_text(encoding="utf-8")
+    assert "20 of 20 probe(s) blocked" in result.stdout  # the host block is proven before any prompt
+    assert "API key" not in result.stdout + result.stderr  # not started: 'pilot' was never typed
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="the pilot reads its parameter block from a git commit")
+@pytest.mark.parametrize(
+    ("case", "message"),
+    [
+        ("no-marker", "no pilot/PARAMETERS_COMMIT at this checkout's HEAD"),
+        ("extra-file", "must differ from the image's commit"),
+        ("not-descendant", "does not descend from the image's commit"),
+        ("unknown-image", "is not in this checkout"),
+    ],
+)
+def test_pilot_refuses_anything_but_the_committed_block(tmp_path: Path, case: str, message: str) -> None:
+    env = _load_env(tmp_path, selected=IMAGE_ID)
+    repo, freeze, _ = _pilot_checkout(tmp_path, extra="notes.md" if case == "extra-file" else None)
+    image_commit = {"not-descendant": _head(repo), "unknown-image": "0" * 40}.get(case, freeze)
+    if case == "no-marker":
+        (repo / "pilot" / "PARAMETERS_COMMIT").unlink()
+        _commit(repo)
+    result = _run_pilot(env, repo, image_commit)
+    assert result.returncode == 1 and message in result.stderr
+    assert not (Path(env["STUB_GUEST_HOME"]) / "prereg").exists()
+    log = Path(env["STUB_DOCKER_LOG"])
+    assert "/prereg:ro" not in (log.read_text(encoding="utf-8") if log.exists() else "")
+
+
 def _lc_correct_prereg_checkout(tmp_path: Path, *, extra: str | None = None) -> tuple[Path, str, str]:
     """The freeze, then a commit adding lc-correct/preregistration.md (plus ``extra``), then lc-correct/PREREG_COMMIT.
     The suite's root PREREG_COMMIT names another commit, as 0.5's does on main."""

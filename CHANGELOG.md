@@ -27,6 +27,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **`vm.sh pilot`** (#170): starts the paid context-rot pilot from the Mac. It copies the parameter block that
+  `eval/lifecycle-suite/pilot/PARAMETERS_COMMIT` names into the VM, refused unless that commit adds only
+  `pilot/pilot-parameters.md` to the image's commit, mounts it read-only at `/prereg`, and asks for the key,
+  workspace ID and spend limit only after `pilot` is typed.
 - **The #170 pilot's image and `run.sh pilot`** (pilot PR C; specs/memkernel-0-20-context-rescue-evidence
   plan-pilot.md). The calibration image installs the `memkernel_05` runtime (0.5.0rc1 at `641a508`) in `/opt/mk05`
   from its committed pins: `build.sh` stages the pinned files on the host (`install_runtime_mk05.sh --files-only`)
