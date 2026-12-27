@@ -1,15 +1,24 @@
-# Pilot parameters: the #170 context-rot pilot (plan-pilot.md steps 4 and 5)
+# Pilot parameters: the #170 context-rot pilot, second attempt (plan-pilot.md steps 4 and 5)
 
-**Status: approved by the owner on 2026-12-26.** This file authorizes one paid run: `vm.sh pilot` on the pilot
+**Status: approved by the owner on 2026-12-27.** This file authorizes one paid run: `vm.sh pilot` on the pilot
 image, built from the commit this file's commit sits on (plan-pilot.md, "Pilot gates").
+
+## The first attempt
+
+This is the pilot's second attempt. The first, `pilot-20261226T234521Z` on `memkernel-calibration:f5283c7159c8`, ran
+the block approved on 2026-12-26 and qualified no chain: every `memkernel_05` chain failed its seeding or its
+exclusion probe, because the grader could not pass through the runner's `0o700` chain folder (the chain-folder
+permissions bug, fixed in #218). Its 20 `informed_rot` chains were valid. It cost $1.32 at the block's prices, by
+its receipts. Its two receipts files are to be committed with the re-run's results.
 
 ## What runs
 
-- **Image:** `memkernel-calibration:f5283c7159c8`, image ID
-  `sha256:352b612d4d19d337b2ce1f4aeb1833648172b39ccbad1cf423a0cc443f9c52cf`, built from `main` at
-  `f5283c7159c8c542c6d05c7efaf7a44f3afddc69`, the commit this file's commit sits on. `vm.sh demo` passed on it on
-  2026-12-26 with 0 failures: the 0.5 runtime matches its pin, its hooks ran as the agent user, and a pilot chain
-  seeded on it as the grader.
+- **Image:** `memkernel-calibration:aa5da017aef8`, image ID
+  `sha256:ce2bfe674501047ceb78f0b620d20bb0300adddb2d4b6111ab6b35e15dfe6ba6`, built from `main` at
+  `aa5da017aef8c572521f202b7f3923aefd043bfe`, the commit this file's commit sits on. `vm.sh demo` passed on it on
+  2026-12-27 with 0 failures: the 0.5 runtime matches its pin, its hooks ran as the agent user, and two seeded pilot
+  chains ran through the runner on it, both valid, with the seeding helper as the grader (uid 1002) and the exclusion
+  probe in a valid session.
 - **Model and Claude Code:** `claude-sonnet-5-5` with Claude Code 2.1.288 (O2 (a)); `run.sh pilot` refuses an image
   whose `claude --version` is not the block's.
 - **Chains:** the ten pilot chains of PR B, two per context-rot group (O1 (b)).
