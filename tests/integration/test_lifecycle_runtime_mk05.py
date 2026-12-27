@@ -531,7 +531,7 @@ def test_run_sh_demo_checks_the_0_5_runtime_its_hooks_and_a_seeding_on_it(
 ) -> None:
     """plan-pilot.md PR C (US7): the demo's 0.5 checks (runner.mk05_demo), as the image runs them, here without its
     agent and grader users: the runtime's pin, its real hooks fired by the stub agent in one chain, each exiting 0,
-    and a pilot chain seeded on it with no agent, matching both manifests."""
+    and two seeded pilot chains run through the runner on it, valid, the second with its exclusion probe."""
     monkeypatch.setattr(runner, "_inside_checkout", lambda path: False)
     monkeypatch.setenv("HF_HOME", os.environ.get("HF_HOME") or str(Path.home() / ".cache" / "huggingface"))
     (tmp_path / "runs").mkdir()
@@ -553,4 +553,6 @@ def test_run_sh_demo_checks_the_0_5_runtime_its_hooks_and_a_seeding_on_it(
     assert failures == [], failures
     assert len(lines) == 3 and "matches its pin (memkernel 0.5.0rc1)" in lines[0], lines
     assert all(event in lines[1] for event in ("SessionStart", "PreCompact", "PostCompact")), lines[1]
-    assert f"{runner.MK05_DEMO_SEED_TASK} seeded on the 0.5 runtime as uid {os.geteuid()}" in lines[2]
+    assert f"{', '.join(runner.MK05_DEMO_SEED_TASKS)} ran through the runner on the 0.5 runtime" in lines[2], lines[2]
+    assert "2 of 2 receipts valid" in lines[2] and f"as uid ['{os.geteuid()}']" in lines[2], lines[2]
+    assert "the exclusion probe in 0 valid session(s)" not in lines[2], lines[2]

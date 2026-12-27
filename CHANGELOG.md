@@ -236,6 +236,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **The lifecycle suite seeds and probes the rot chains as the grader in the image** (#170). Each chain's folder is the
+  harness's (`0o700`), and `seed_chain` and the exclusion probe handed the grader the session and the store inside it
+  without letting it through the folder, as the lc-correct gate check does; in the image every `memkernel_05` chain of
+  the first paid pilot (`pilot-20261226T234521Z`) failed its seeding or its probe (`Permission denied`). Both now pass
+  the chain folder as `traverse`. The calibration cleanup keeps `seed-failure.txt` and `exclusion-probe-failure.txt`,
+  and `run.sh demo` runs two seeded pilot chains through the runner on the 0.5 runtime, so it fails on this.
 - **The wiki bridge works with wiki-studio 0.11.0** (#205). wiki-studio 0.11.0's `WikiPaths.for_root` reads
   `WIKI_STUDIO_SIMILAR_PAGES`, and a value other than `on` or `off` made every bridge call fail: an export wrote
   nothing. Where the installed wiki-studio takes `similar_pages` (0.11.0 and later), the bridge now passes
