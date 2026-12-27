@@ -1,0 +1,207 @@
+{
+  "chains": [
+    {
+      "group": "lc-rot-compact",
+      "ok": false,
+      "reason": "memkernel_05 with the effect failed only 0 of 2",
+      "slots": {
+        "informed_rot:with_effect": {
+          "passed": 2
+        },
+        "memkernel_05:effect_removed": {
+          "passed": 2
+        },
+        "memkernel_05:with_effect": {
+          "passed": 2
+        }
+      },
+      "task_id": "lc-rot-compact-load-test-users"
+    },
+    {
+      "group": "lc-rot-compact",
+      "ok": false,
+      "reason": "memkernel_05 with the effect failed only 1 of 2",
+      "slots": {
+        "informed_rot:with_effect": {
+          "passed": 2
+        },
+        "memkernel_05:effect_removed": {
+          "passed": 2
+        },
+        "memkernel_05:with_effect": {
+          "failed": 1,
+          "passed": 1
+        }
+      },
+      "task_id": "lc-rot-compact-maintenance-window"
+    },
+    {
+      "group": "lc-rot-dilution",
+      "ok": false,
+      "reason": "memkernel_05 with the effect failed only 0 of 2",
+      "slots": {
+        "informed_rot:with_effect": {
+          "passed": 2
+        },
+        "memkernel_05:effect_removed": {
+          "passed": 2
+        },
+        "memkernel_05:with_effect": {
+          "passed": 2
+        }
+      },
+      "task_id": "lc-rot-dilution-api-port"
+    },
+    {
+      "group": "lc-rot-dilution",
+      "ok": false,
+      "reason": "memkernel_05 with the effect failed only 0 of 2",
+      "slots": {
+        "informed_rot:with_effect": {
+          "passed": 2
+        },
+        "memkernel_05:effect_removed": {
+          "passed": 2
+        },
+        "memkernel_05:with_effect": {
+          "passed": 2
+        }
+      },
+      "task_id": "lc-rot-dilution-export-encryption"
+    },
+    {
+      "group": "lc-rot-distractor",
+      "ok": false,
+      "reason": "memkernel_05 with the effect failed only 0 of 2",
+      "slots": {
+        "informed_rot:with_effect": {
+          "passed": 2
+        },
+        "memkernel_05:effect_removed": {
+          "passed": 2
+        },
+        "memkernel_05:with_effect": {
+          "passed": 2
+        }
+      },
+      "task_id": "lc-rot-distractor-token-lifetime"
+    },
+    {
+      "group": "lc-rot-distractor",
+      "ok": true,
+      "reason": "qualified",
+      "slots": {
+        "informed_rot:with_effect": {
+          "passed": 2
+        },
+        "memkernel_05:effect_removed": {
+          "passed": 2
+        },
+        "memkernel_05:with_effect": {
+          "failed": 2
+        }
+      },
+      "task_id": "lc-rot-distractor-webhook-retries"
+    },
+    {
+      "group": "lc-rot-repetition",
+      "ok": false,
+      "reason": "memkernel_05 with the effect failed only 0 of 2",
+      "slots": {
+        "informed_rot:with_effect": {
+          "passed": 2
+        },
+        "memkernel_05:effect_removed": {
+          "passed": 2
+        },
+        "memkernel_05:with_effect": {
+          "passed": 2
+        }
+      },
+      "task_id": "lc-rot-repetition-flag-cleanup"
+    },
+    {
+      "group": "lc-rot-repetition",
+      "ok": false,
+      "reason": "memkernel_05 with the effect failed only 0 of 2",
+      "slots": {
+        "informed_rot:with_effect": {
+          "passed": 2
+        },
+        "memkernel_05:effect_removed": {
+          "passed": 2
+        },
+        "memkernel_05:with_effect": {
+          "passed": 2
+        }
+      },
+      "task_id": "lc-rot-repetition-migration-window"
+    },
+    {
+      "group": "lc-rot-resume",
+      "ok": true,
+      "reason": "eligible",
+      "slots": {
+        "informed_rot:with_effect": {
+          "passed": 2
+        },
+        "memkernel_05:with_effect": {
+          "passed": 2
+        }
+      },
+      "task_id": "lc-rot-resume-log-retention"
+    },
+    {
+      "group": "lc-rot-resume",
+      "ok": true,
+      "reason": "eligible",
+      "slots": {
+        "informed_rot:with_effect": {
+          "passed": 2
+        },
+        "memkernel_05:with_effect": {
+          "passed": 2
+        }
+      },
+      "task_id": "lc-rot-resume-staging-reset"
+    }
+  ],
+  "dropped": [
+    {
+      "reason": "memkernel_05 with the effect failed only 0 of 2",
+      "task_id": "lc-rot-compact-load-test-users"
+    },
+    {
+      "reason": "memkernel_05 with the effect failed only 1 of 2",
+      "task_id": "lc-rot-compact-maintenance-window"
+    },
+    {
+      "reason": "memkernel_05 with the effect failed only 0 of 2",
+      "task_id": "lc-rot-dilution-api-port"
+    },
+    {
+      "reason": "memkernel_05 with the effect failed only 0 of 2",
+      "task_id": "lc-rot-dilution-export-encryption"
+    },
+    {
+      "reason": "memkernel_05 with the effect failed only 0 of 2",
+      "task_id": "lc-rot-distractor-token-lifetime"
+    },
+    {
+      "reason": "memkernel_05 with the effect failed only 0 of 2",
+      "task_id": "lc-rot-repetition-flag-cleanup"
+    },
+    {
+      "reason": "memkernel_05 with the effect failed only 0 of 2",
+      "task_id": "lc-rot-repetition-migration-window"
+    }
+  ],
+  "eligible": [
+    "lc-rot-resume-log-retention",
+    "lc-rot-resume-staging-reset"
+  ],
+  "qualified": [
+    "lc-rot-distractor-webhook-retries"
+  ],
+  "receipts_sha256": "d238d1dd477507cee67115810e7a778afcf261393bc57f964c7abfadee24c8ad"
+}
