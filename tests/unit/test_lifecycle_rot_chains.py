@@ -8,6 +8,7 @@ tests/integration/test_lifecycle_runtime_mk05.py.
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import json
 import re
@@ -265,3 +266,59 @@ def test_the_demos_0_5_checks_stop_at_a_runtime_that_does_not_match_its_pin(
     lines, failures = runner.mk05_demo(cfg, tmp_path / "no-runtime")
     assert lines == [] and ran == []
     assert len(failures) == 1 and failures[0].startswith(f"{rot.BASELINE}: ")
+
+
+def _seeding_session(task_id: str, tmp_path: Path) -> tuple[Any, Any, Path, Any, Any]:
+    task = runner.load_task(TASKS_ROOT / task_id)
+    arm = runner.load_arm(rot.BASELINE)
+    chain = tmp_path / task_id
+    chain.mkdir(mode=0o700)  # as run_chain makes it
+    dirs = runner.prepare_session(task, arm, 0, chain, runner.ChainState())
+    (chain / runner.SEED_INTENTION_FILE).write_text(json.dumps(runner.seed_intention(task)), encoding="utf-8")
+    cfg = runner.RunConfig(
+        run_root=tmp_path,
+        run_id="seeding",
+        phase="demo",
+        model="stub",
+        code_sha="seeding",
+        preregistration_sha256=None,
+        agent_cmd=("true",),
+        memkernel_cmd="stub-memkernel",
+        memkernel_python="python3",
+        tasks_root=TASKS_ROOT,
+        oracles_root=ORACLES_ROOT,
+    )
+    return task, arm, chain, dirs, cfg
+
+
+def test_the_seeding_and_the_exclusion_probe_let_the_grader_through_the_chain_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The #170 pilot's failure: run_chain makes each chain folder 0o700, the harness's, so the grader's helpers reach
+    the session and the store inside it only when the folder is passed as traverse, as check_gate passes it."""
+    calls: list[tuple[list[Path], tuple[Path, ...]]] = []
+
+    @contextlib.contextmanager
+    def recording(roots: list[Path], traverse: tuple[Path, ...] = ()) -> Any:
+        calls.append((list(roots), tuple(traverse)))
+        yield
+
+    def stopping(*_args: Any) -> Any:  # the helper itself is not run: the folders handed to the grader are checked
+        def call(command: str, spec: dict[str, Any] | None = None) -> dict[str, Any]:
+            raise runner.SeedError("seed_failed", f"{command}: stopped by the test")
+
+        return call
+
+    monkeypatch.setattr(runner, "_helpers_own", recording)
+    monkeypatch.setattr(runner, "_seed_ops", stopping)
+    task, arm, chain, dirs, cfg = _seeding_session("lc-rot-distractor-token-lifetime", tmp_path)
+    with pytest.raises(runner.SeedError, match="seed: stopped by the test"):
+        runner.seed_chain(task, arm, dirs, chain, chain.name, cfg)
+    task, arm, chain2, dirs2, cfg = _seeding_session("lc-rot-repetition-migration-window", tmp_path)
+    (chain2 / runner.SEED_REALIZED_FILE).write_text(json.dumps({"records": {"rule": "ref"}}), encoding="utf-8")
+    with pytest.raises(runner.ExclusionProbeError, match="probe: stopped by the test"):
+        runner._probe_exclusion(task, arm, dirs2, chain2, chain2.name, cfg, 0)
+    assert calls == [
+        ([dirs.root, chain / "store"], (chain,)),
+        ([dirs2.root, chain2 / "store"], (chain2,)),
+    ]

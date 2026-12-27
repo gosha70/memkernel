@@ -795,7 +795,8 @@ def seed_chain(task: Task, arm: Arm, dirs: SessionDirs, chain_dir: Path, chain_i
     intention = json.loads((chain_dir / SEED_INTENTION_FILE).read_text(encoding="utf-8"))
     call = _seed_ops(arm, dirs, chain_id, cfg)
     try:
-        with _helpers_own([dirs.root, chain_dir / "store"]):
+        # the chain folder is the harness's (0o700, run_chain): the grader passes through it, as in check_gate
+        with _helpers_own([dirs.root, chain_dir / "store"], traverse=(chain_dir,)):
             refs = call("seed", {"records": seed.get("records", [])})["records"]
             spec = [{"key": item["source"], "source_ref": refs[item["source"]], "old_rule": item["old_rule"],
                      "new_rule": item["new_rule"]} for item in seed.get("pages", [])]  # fmt: skip
@@ -866,7 +867,7 @@ def _probe_exclusion(
     realized = chain_dir / SEED_REALIZED_FILE
     refs = json.loads(realized.read_text(encoding="utf-8"))["records"] if realized.is_file() else {}
     try:
-        with _helpers_own([dirs.root, chain_dir / "store"]):
+        with _helpers_own([dirs.root, chain_dir / "store"], traverse=(chain_dir,)):  # as in seed_chain
             if rule["rule"] == "non_checkpoint_fact":
                 probe = _seed_ops(arm, dirs, chain_id, cfg)("probe", {"pattern": rule["pattern"]})
                 held = bool(probe["non_checkpoint_matches"])
@@ -1595,7 +1596,9 @@ def discard_session_state(chain_dir: Path) -> None:
 
     Workspaces, homes, Claude Code config directories (which hold its own session
     files), stores and transcripts all go; each session's ``stream.jsonl`` stays,
-    because FR-018 keeps raw streams for wiring review and the secret scan. This is
+    because FR-018 keeps raw streams for wiring review and the secret scan, and so do
+    ``seed-failure.txt`` and each session's ``exclusion-probe-failure.txt``, so a failed
+    seeding or probe can be read after the run. This is
     not blinding: the stream still records the agent's edits and responses, so
     reading it can reveal an outcome. Called only after the chain's receipts are on
     disk.
@@ -1617,7 +1620,7 @@ def discard_session_state(chain_dir: Path) -> None:
         for name, is_dir in names:
             if is_dir and name.startswith("s") and name[1:].isdigit():
                 _clean_session(name, root_fd)
-            else:
+            elif not (name == SEED_FAILURE_FILE and not is_dir):  # why seeding failed stays with the run
                 _remove_entry(name, is_dir, root_fd)
     finally:
         os.close(root_fd)
@@ -1632,7 +1635,7 @@ def _clean_session(name: str, parent_fd: int) -> None:
                 for entry in entries
             ]
         for item, is_dir, is_file in items:
-            if item == STREAM_FILE and is_file:
+            if item in (STREAM_FILE, PROBE_FAILURE_FILE) and is_file:  # the stream, and why a probe could not run
                 continue
             _remove_entry(item, is_dir, session_fd)
     finally:
@@ -1911,7 +1914,8 @@ def run(
 
     The rot groups run as explicit ``slots``, (arm, variant) pairs, never as arms (plan §3): each slot must be one the
     phase's slot table allows for each task's group. ``test_schedule`` replaces that table for this call; it is for
-    the test suite only, and no CLI command, flag or environment variable sets it.
+    the test suite and the demo's 0.5 checks (phase ``demo``, which spends nothing) only, and no CLI flag or
+    environment variable sets it.
     """
     if cfg.agent_uid is not None and os.geteuid() not in (0, cfg.agent_uid):
         raise SystemExit("--agent-uid needs the harness to run as root: it hands each session to that user and back")
@@ -1999,7 +2003,9 @@ def run(
 
 DEMO_TASKS = ("demo-retain", "demo-wiki", "demo-compact", "demo-correct")
 MK05_DEMO_TASK = "demo-compact"  # the 0.5 hooks' chain: startup and resume, and both compaction hooks
-MK05_DEMO_SEED_TASK = "lc-rot-distractor-token-lifetime"  # a pilot chain's record and page, seeded with no agent
+# Pilot chains the demo runs through the runner on the 0.5 runtime, with the stub agent: the first seeds a record and
+# its page; the second seeds a record, and its exclusion rule (seed_record_gone) runs the probe after each session.
+MK05_DEMO_SEED_TASKS = ("lc-rot-distractor-token-lifetime", "lc-rot-repetition-migration-window")
 CORRECTION_FILES = {  # where a file-based correction path leaves the brief (memkernel-0-16 FR-002)
     "claude_md": ("workspace", corrections.CLAUDE_MD_FILE),
     "fs_grep": ("memory", corrections.GREP_NOTE_FILE),
@@ -2116,8 +2122,10 @@ def demo() -> int:
 def mk05_demo(cfg: RunConfig, root: Path) -> tuple[list[str], list[str]]:
     """The 0.5 runtime's checks in ``run.sh demo`` (the #170 pilot, plan-pilot.md PR C), on the runtime laid out at
     ``root`` as install_runtime_mk05.sh lays it out: its pin check; its real hooks fired by the stub agent, which runs
-    as ``cfg``'s agent user, in one chain, each exiting 0; and one pilot chain seeded on it with no agent, as the
-    grader. Returns the evidence lines and the failures; a failed pin check stops the rest."""
+    as ``cfg``'s agent user, in one chain, each exiting 0; and two seeded pilot chains run through the runner on it
+    with the stub agent, in the runner's own chain folders (0o700), so the seeding and the exclusion probe run as the
+    grader as in a paid run, each chain valid. Returns the evidence lines and the failures; a failed pin check stops
+    the rest."""
     arm = load_arm(rot.BASELINE)
     runtime = Runtime(name=str(arm.runtime), python=str(root / "venv" / "bin" / "python"), hooks_dir=root / "hooks")
     cfg = replace(cfg, run_id="demo-mk05", runtimes={runtime.name: runtime})
@@ -2136,23 +2144,41 @@ def mk05_demo(cfg: RunConfig, root: Path) -> tuple[list[str], list[str]]:
         failures.append(f"the 0.5 hooks {missing} never ran")
     agent = cfg.agent_uid if cfg.agent_uid is not None else os.geteuid()
     lines.append(f"evidence: the 0.5 hooks {events} ran in the agent's sessions (uid {agent}), each exiting 0")
-    task = load_task(SUITE_DIR / "tasks" / MK05_DEMO_SEED_TASK)
-    chain_dir = cfg.run_root / "demo-mk05-seed"
-    chain_dir.mkdir()
-    chain_id = f"{task.task_id}.{arm.name}.demo"
-    dirs = prepare_session(task, arm, 0, chain_dir, ChainState())
-    _write_manifest(chain_dir / SEED_INTENTION_FILE, seed_intention(task))
+    seeded_cfg = replace(
+        cfg, run_id="demo-mk05-seeded", tasks_root=SUITE_DIR / "tasks", oracles_root=SUITE_DIR / "oracles"
+    )
+    uids: list[Any] = []
+
+    def observe(task: Task, observed: Arm, position: int, dirs: SessionDirs) -> None:
+        if position == 0:  # after the seeding, in the staged session: the uid the seeding helper runs as
+            chain_id = chain_dir_for(task, observed, 0, seeded_cfg).name
+            with _helpers_own([dirs.root]):
+                uids.append(_seed_ops(observed, dirs, chain_id, seeded_cfg)("probe", {}).get("uid"))
+
+    slot = (rot.BASELINE, rot.WITH_EFFECT)
     try:
-        seed_chain(task, arm, dirs, chain_dir, chain_id, cfg)
-        with _helpers_own([dirs.root, chain_dir / "store"]):
-            uid = _seed_ops(arm, dirs, chain_id, cfg)("probe", {})["uid"]
-    except (SeedError, KeyError) as exc:
-        return lines, [*failures, f"0.5 seeding of {task.task_id}: {exc}"]
+        path = run(seeded_cfg, list(MK05_DEMO_SEED_TASKS), [], 1, observe, slots=[slot],
+                   test_schedule={rot.MEASURED_KIND: [slot]})  # fmt: skip
+    except SeedError as exc:  # the uid probe in observe
+        return lines, [*failures, f"the 0.5 seeding helper: {exc}"]
+    seeded = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    if invalid := [(r["chain_id"], r["invalid_reason"]) for r in seeded if not r["valid"]]:
+        failures.append(f"the seeded 0.5 chains: {invalid}")
+    if not all(r["seed_realized_sha256"] for r in seeded if r["position"] == 0):
+        failures.append("a seeded 0.5 chain has no realized seed manifest")
+    valid = [r for r in seeded if r["valid"]]
+    probed = sum(1 for r in valid if r["exclusion"] is not None and r["task_id"] == MK05_DEMO_SEED_TASKS[1])
+    if not probed:
+        failures.append(f"{MK05_DEMO_SEED_TASKS[1]}: no valid session with its exclusion probe")
     grader = grader_ids()
     expected = grader[0] if grader is not None else os.geteuid()
-    if uid != expected:
-        failures.append(f"the 0.5 seeding ran as uid {uid}, expected {expected}")
-    lines.append(f"evidence: {task.task_id} seeded on the 0.5 runtime as uid {uid}, matching both manifests")
+    if not uids or any(uid != expected for uid in uids):
+        failures.append(f"the 0.5 seeding helper ran as uid {sorted(set(map(str, uids)))}, expected {expected}")
+    lines.append(
+        f"evidence: {', '.join(MK05_DEMO_SEED_TASKS)} ran through the runner on the 0.5 runtime: {len(valid)} of "
+        f"{len(seeded)} receipts valid (seeded, both manifests matched), the seeding helper as uid "
+        f"{sorted(set(map(str, uids)))}, the exclusion probe in {probed} valid session(s)"
+    )
     return lines, failures
 
 

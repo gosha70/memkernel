@@ -506,6 +506,22 @@ def test_calibration_cleanup_never_follows_a_symlink_out_of_the_chain(tmp_path: 
     assert (outside / "sub" / "sentinel.txt").read_text(encoding="utf-8") == "keep\n"
 
 
+def test_calibration_cleanup_keeps_why_a_seeding_or_an_exclusion_probe_failed(tmp_path: Path) -> None:
+    """The #170 pilot: the cleanup removed seed-failure.txt, so a failed seeding could not be read after the run."""
+    chain = tmp_path / "chain"
+    (chain / "s0" / "workspace").mkdir(parents=True)
+    (chain / "s0" / runner.STREAM_FILE).write_text("{}\n", encoding="utf-8")
+    (chain / "s0" / runner.PROBE_FAILURE_FILE).write_text("probe: why\n", encoding="utf-8")
+    (chain / runner.SEED_FAILURE_FILE).write_text("seed: why\n", encoding="utf-8")
+    (chain / runner.SEED_INTENTION_FILE).write_text("{}\n", encoding="utf-8")
+    (chain / "store").mkdir()
+
+    runner.discard_session_state(chain)
+
+    kept = sorted(p.relative_to(chain).as_posix() for p in chain.rglob("*"))
+    assert kept == ["s0", f"s0/{runner.PROBE_FAILURE_FILE}", f"s0/{runner.STREAM_FILE}", runner.SEED_FAILURE_FILE]
+
+
 def test_calibration_cleanup_refuses_a_chain_root_that_is_a_symlink(tmp_path: Path) -> None:
     unrelated = tmp_path / "unrelated"
     (unrelated / "s0" / "workspace").mkdir(parents=True)
