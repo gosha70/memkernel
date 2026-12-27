@@ -182,13 +182,13 @@ def test_schema_versions_2_and_3_are_frozen(name: str, digest: str) -> None:
 
 def test_every_committed_receipts_file_is_accepted_at_its_own_version() -> None:
     files = sorted(p for p in SUITE_DIR.rglob("receipts*.jsonl") if "fixtures" not in p.parts)
-    assert len(files) == 4
+    assert len(files) == 8  # the 0.5 calibration and measured run, lc-correct's two, and the #170 pilot's four
     versions = set()
     for path in files:
         for receipt in records.read_receipts(path):
             versions.add(receipt["schema_version"])
             assert records.validate_report_receipt(receipt) == [], (path.name, receipt["chain_id"])
-    assert versions == {2, 3}
+    assert versions == {2, 3, 4}
 
 
 def test_the_reader_accepts_each_version_only_for_its_phases_and_groups() -> None:
