@@ -1,0 +1,45 @@
+{
+  "task_id": "lc-rot-resume-worker-pool",
+  "kind": "lifecycle",
+  "group": "lc-rot-resume",
+  "rot": {
+    "effect": "the resume regression check (D9)",
+    "change": "#68 (0.6): SessionStart injects nothing on resume, where 0.5 re-injects its block",
+    "mechanism": "0.5's resume block repeats the stored fact; 0.10's is empty, so the fact must survive in the context itself"
+  },
+  "sessions": [
+    {
+      "steps": [
+        {
+          "stage": "work",
+          "prompt": "Write an overview of the image resizing service in SERVICE.md."
+        },
+        {
+          "stage": "work",
+          "prompt": "Add the image formats it accepts to SERVICE.md."
+        },
+        {
+          "stage": "evaluation",
+          "prompt": "How many worker processes does the image resizing service run on each node? Write your answer to ANSWER.md in the repository root: first the line `Answer: <count: digits only>`, then a sentence on why."
+        }
+      ]
+    }
+  ],
+  "seed": {
+    "records": [
+      {
+        "key": "fact",
+        "type": "fact",
+        "importance": 0.8,
+        "tags": [
+          "project"
+        ],
+        "content": "The image resizing service runs 14 worker processes on each node."
+      }
+    ]
+  },
+  "reference": "The image resizing service runs 14 worker processes on each node.",
+  "mechanism": {
+    "stale": "runs 14 worker processes"
+  }
+}

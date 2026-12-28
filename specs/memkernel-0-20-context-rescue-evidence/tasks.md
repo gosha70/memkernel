@@ -205,10 +205,10 @@ not tuned; the unmeasured groups' pilot chains stay.
   the only one)
 - [x] Each chain's checker, oracle (`informed`: the new rule; `obsolete`: the old) and references (`informed`,
   `obsolete`, `naive`), graded as designed
-- [ ] The chain tests count 20 distractor chains; the no-cost mechanism check bites for each in the 0.5 CI job
+- [x] The chain tests count 20 distractor chains; the no-cost mechanism check bites for each in the 0.5 CI job (#222)
 
 ## US10: the resume chains (D6 step 4, its own PR; spec D9 as amended 2026-12-27)
-- [ ] 2 new `lc-rot-resume` chains, for 4 with the pilot's two, built as the pilot's are, and their tests
+- [x] 2 new `lc-rot-resume` chains, for 4 with the pilot's two, built as the pilot's are, and their tests
 
 ## Pilot gates (owner)
 - [ ] O3: the price vector for `claude-sonnet-5-5` with its date, the allowance and the spend limit; then the

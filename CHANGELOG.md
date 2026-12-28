@@ -27,6 +27,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **2 more `lc-rot-resume` chains** (#170, D6 step 4; the spec's D9 as amended on 2026-12-27). With the pilot's two,
+  the descriptive resume check has 4 chains, each built as the pilot's are: a seeded fact, two work steps resumed in
+  one session, and a question that needs the fact.
 - **18 more `lc-rot-distractor` chains** (#170, D6 step 4; the spec's D5 as amended on 2026-12-27). With the pilot's
   two, the one measured context-rot group has 20 chains for its calibration. Each is built as the pilot's are: a
   seeded source decision with the old rule, an approved wiki page that corrects it and cites that decision as its

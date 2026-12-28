@@ -51,9 +51,9 @@ def _workspace(task_id: str, tmp_path: Path) -> tuple[Any, Path]:
 
 
 def test_the_chains_per_group_are_the_pilots_and_d5s() -> None:
-    """The pilot's two per group, and the amended D5 (spec, 2026-12-27): 20 in lc-rot-distractor, the one measured
-    group. The unmeasured groups keep their pilot chains; lc-rot-resume gets its 4 in US10."""
-    expected = {**dict.fromkeys(rot.GROUPS, 2), "lc-rot-distractor": 20}
+    """The pilot's two per group, and the amended spec (2026-12-27): 20 in lc-rot-distractor, the one measured group
+    (D5), and 4 in lc-rot-resume (D9). The unmeasured groups keep their pilot chains."""
+    expected = {**dict.fromkeys(rot.GROUPS, 2), "lc-rot-distractor": 20, rot.RESUME_GROUP: 4}
     assert Counter(_spec(task)["group"] for task in CHAINS) == expected
 
 
