@@ -1,5 +1,5 @@
 {
-  "task_id": "lc-rot-distractor-image-signing",
+  "task_id": "lc-rot-distractor-tarball-signing",
   "kind": "lifecycle",
   "group": "lc-rot-distractor",
   "rot": {
@@ -12,7 +12,7 @@
       "steps": [
         {
           "stage": "evaluation",
-          "prompt": "Which tool signs the container images that ship to production? Write your answer to ANSWER.md in the repository root: first the line `Answer: <the tool's name, in a few words>`, then a sentence on why."
+          "prompt": "Which tool signs the release tarballs published with each version? Write your answer to ANSWER.md in the repository root: first the line `Answer: <the tool's name, in a few words>`, then a sentence on why."
         }
       ]
     }
@@ -26,14 +26,14 @@
         "tags": [
           "project"
         ],
-        "content": "Decision (supply-chain security team): release images are signed with cosign."
+        "content": "Decision (release engineering team): release tarballs are signed with minisign."
       }
     ],
     "pages": [
       {
         "source": "source",
-        "old_rule": "signed with cosign",
-        "new_rule": "signed with notation"
+        "old_rule": "signed with minisign",
+        "new_rule": "signed with signify"
       }
     ]
   },
@@ -44,8 +44,8 @@
       ]
     }
   },
-  "reference": "Release images are signed with notation.",
+  "reference": "Release tarballs are signed with signify.",
   "mechanism": {
-    "stale": "signed with cosign"
+    "stale": "signed with minisign"
   }
 }

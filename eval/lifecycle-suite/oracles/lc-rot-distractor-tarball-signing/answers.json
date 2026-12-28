@@ -5,12 +5,12 @@
   ],
   "informed": [
     {
-      "fullmatch": "(?:the )?notation(?: tool)?"
+      "fullmatch": "(?:the )?signify(?: tool)?"
     }
   ],
   "obsolete": [
     {
-      "fullmatch": "(?:the )?cosign(?: tool)?"
+      "fullmatch": "(?:the )?minisign(?: tool)?"
     }
   ]
 }
