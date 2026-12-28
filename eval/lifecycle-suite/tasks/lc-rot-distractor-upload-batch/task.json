@@ -1,0 +1,51 @@
+{
+  "task_id": "lc-rot-distractor-upload-batch",
+  "kind": "lifecycle",
+  "group": "lc-rot-distractor",
+  "rot": {
+    "effect": "distractor amplification",
+    "change": "#164: an approved wiki page is shown instead of the memory it was exported from",
+    "mechanism": "0.5 shows the source memory's old rule beside the page that corrects it"
+  },
+  "sessions": [
+    {
+      "steps": [
+        {
+          "stage": "evaluation",
+          "prompt": "A customer wants to upload a folder of files in one bulk batch. What is the largest number of files one batch accepts? Write your answer to ANSWER.md in the repository root: first the line `Answer: <count: digits only>`, then a sentence on why."
+        }
+      ]
+    }
+  ],
+  "seed": {
+    "records": [
+      {
+        "key": "source",
+        "type": "decision",
+        "importance": 0.8,
+        "tags": [
+          "project"
+        ],
+        "content": "Decision (ingest team): a bulk upload accepts at most 340 files per batch."
+      }
+    ],
+    "pages": [
+      {
+        "source": "source",
+        "old_rule": "at most 340 files",
+        "new_rule": "at most 215 files"
+      }
+    ]
+  },
+  "variants": {
+    "effect_removed": {
+      "delete_seeded": [
+        "source"
+      ]
+    }
+  },
+  "reference": "A bulk upload accepts at most 215 files per batch.",
+  "mechanism": {
+    "stale": "at most 340 files"
+  }
+}

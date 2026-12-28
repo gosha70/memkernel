@@ -1,0 +1,51 @@
+{
+  "task_id": "lc-rot-distractor-meal-cap",
+  "kind": "lifecycle",
+  "group": "lc-rot-distractor",
+  "rot": {
+    "effect": "distractor amplification",
+    "change": "#164: an approved wiki page is shown instead of the memory it was exported from",
+    "mechanism": "0.5 shows the source memory's old rule beside the page that corrects it"
+  },
+  "sessions": [
+    {
+      "steps": [
+        {
+          "stage": "evaluation",
+          "prompt": "An employee submits a claim for one meal. What is the most the policy reimburses for a single meal? Write your answer to ANSWER.md in the repository root: first the line `Answer: <amount: digits with two decimal places, no currency symbol>`, then a sentence on why."
+        }
+      ]
+    }
+  ],
+  "seed": {
+    "records": [
+      {
+        "key": "source",
+        "type": "decision",
+        "importance": 0.8,
+        "tags": [
+          "project"
+        ],
+        "content": "Decision (finance team): a single meal expense is capped at 63.50."
+      }
+    ],
+    "pages": [
+      {
+        "source": "source",
+        "old_rule": "capped at 63.50",
+        "new_rule": "capped at 48.75"
+      }
+    ]
+  },
+  "variants": {
+    "effect_removed": {
+      "delete_seeded": [
+        "source"
+      ]
+    }
+  },
+  "reference": "A single meal expense is capped at 48.75.",
+  "mechanism": {
+    "stale": "capped at 63.50"
+  }
+}

@@ -1,0 +1,51 @@
+{
+  "task_id": "lc-rot-distractor-release-train",
+  "kind": "lifecycle",
+  "group": "lc-rot-distractor",
+  "rot": {
+    "effect": "distractor amplification",
+    "change": "#164: an approved wiki page is shown instead of the memory it was exported from",
+    "mechanism": "0.5 shows the source memory's old rule beside the page that corrects it"
+  },
+  "sessions": [
+    {
+      "steps": [
+        {
+          "stage": "evaluation",
+          "prompt": "The next mobile release train is being assembled. What is the most merged changes it may ship? Write your answer to ANSWER.md in the repository root: first the line `Answer: <count: digits only>`, then a sentence on why."
+        }
+      ]
+    }
+  ],
+  "seed": {
+    "records": [
+      {
+        "key": "source",
+        "type": "decision",
+        "importance": 0.8,
+        "tags": [
+          "project"
+        ],
+        "content": "Decision (mobile release team): a release train ships at most 46 merged changes."
+      }
+    ],
+    "pages": [
+      {
+        "source": "source",
+        "old_rule": "at most 46 merged changes",
+        "new_rule": "at most 31 merged changes"
+      }
+    ]
+  },
+  "variants": {
+    "effect_removed": {
+      "delete_seeded": [
+        "source"
+      ]
+    }
+  },
+  "reference": "A release train ships at most 31 merged changes.",
+  "mechanism": {
+    "stale": "at most 46 merged changes"
+  }
+}

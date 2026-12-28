@@ -1,0 +1,51 @@
+{
+  "task_id": "lc-rot-distractor-seat-price",
+  "kind": "lifecycle",
+  "group": "lc-rot-distractor",
+  "rot": {
+    "effect": "distractor amplification",
+    "change": "#164: an approved wiki page is shown instead of the memory it was exported from",
+    "mechanism": "0.5 shows the source memory's old rule beside the page that corrects it"
+  },
+  "sessions": [
+    {
+      "steps": [
+        {
+          "stage": "evaluation",
+          "prompt": "A customer adds one seat beyond their plan. How much does that extra seat cost per month? Write your answer to ANSWER.md in the repository root: first the line `Answer: <amount: digits with two decimal places, no currency symbol>`, then a sentence on why."
+        }
+      ]
+    }
+  ],
+  "seed": {
+    "records": [
+      {
+        "key": "source",
+        "type": "decision",
+        "importance": 0.8,
+        "tags": [
+          "project"
+        ],
+        "content": "Decision (pricing team): each extra seat costs 17.40 per month."
+      }
+    ],
+    "pages": [
+      {
+        "source": "source",
+        "old_rule": "costs 17.40 per month",
+        "new_rule": "costs 21.90 per month"
+      }
+    ]
+  },
+  "variants": {
+    "effect_removed": {
+      "delete_seeded": [
+        "source"
+      ]
+    }
+  },
+  "reference": "Each extra seat costs 21.90 per month.",
+  "mechanism": {
+    "stale": "costs 17.40 per month"
+  }
+}

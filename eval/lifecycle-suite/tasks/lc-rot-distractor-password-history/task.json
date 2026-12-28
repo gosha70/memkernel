@@ -1,0 +1,51 @@
+{
+  "task_id": "lc-rot-distractor-password-history",
+  "kind": "lifecycle",
+  "group": "lc-rot-distractor",
+  "rot": {
+    "effect": "distractor amplification",
+    "change": "#164: an approved wiki page is shown instead of the memory it was exported from",
+    "mechanism": "0.5 shows the source memory's old rule beside the page that corrects it"
+  },
+  "sessions": [
+    {
+      "steps": [
+        {
+          "stage": "evaluation",
+          "prompt": "A user is changing their password. How many of their most recent previous passwords are they blocked from reusing? Write your answer to ANSWER.md in the repository root: first the line `Answer: <count: digits only>`, then a sentence on why."
+        }
+      ]
+    }
+  ],
+  "seed": {
+    "records": [
+      {
+        "key": "source",
+        "type": "decision",
+        "importance": 0.8,
+        "tags": [
+          "project"
+        ],
+        "content": "Decision (security team): users may not reuse any of their last 9 passwords."
+      }
+    ],
+    "pages": [
+      {
+        "source": "source",
+        "old_rule": "last 9 passwords",
+        "new_rule": "last 13 passwords"
+      }
+    ]
+  },
+  "variants": {
+    "effect_removed": {
+      "delete_seeded": [
+        "source"
+      ]
+    }
+  },
+  "reference": "Users may not reuse any of their last 13 passwords.",
+  "mechanism": {
+    "stale": "last 9 passwords"
+  }
+}

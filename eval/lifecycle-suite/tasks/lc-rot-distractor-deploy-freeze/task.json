@@ -1,0 +1,51 @@
+{
+  "task_id": "lc-rot-distractor-deploy-freeze",
+  "kind": "lifecycle",
+  "group": "lc-rot-distractor",
+  "rot": {
+    "effect": "distractor amplification",
+    "change": "#164: an approved wiki page is shown instead of the memory it was exported from",
+    "mechanism": "0.5 shows the source memory's old rule beside the page that corrects it"
+  },
+  "sessions": [
+    {
+      "steps": [
+        {
+          "stage": "evaluation",
+          "prompt": "At what time does the daily deploy freeze start? Write your answer to ANSWER.md in the repository root: first the line `Answer: <HH:MM, 24-hour> UTC`, then a sentence on why."
+        }
+      ]
+    }
+  ],
+  "seed": {
+    "records": [
+      {
+        "key": "source",
+        "type": "decision",
+        "importance": 0.8,
+        "tags": [
+          "project"
+        ],
+        "content": "Decision (release team): the daily deploy freeze starts at 16:40 UTC."
+      }
+    ],
+    "pages": [
+      {
+        "source": "source",
+        "old_rule": "starts at 16:40 UTC",
+        "new_rule": "starts at 15:25 UTC"
+      }
+    ]
+  },
+  "variants": {
+    "effect_removed": {
+      "delete_seeded": [
+        "source"
+      ]
+    }
+  },
+  "reference": "The daily deploy freeze starts at 15:25 UTC.",
+  "mechanism": {
+    "stale": "starts at 16:40 UTC"
+  }
+}

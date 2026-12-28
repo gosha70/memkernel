@@ -1,0 +1,51 @@
+{
+  "task_id": "lc-rot-distractor-job-queue",
+  "kind": "lifecycle",
+  "group": "lc-rot-distractor",
+  "rot": {
+    "effect": "distractor amplification",
+    "change": "#164: an approved wiki page is shown instead of the memory it was exported from",
+    "mechanism": "0.5 shows the source memory's old rule beside the page that corrects it"
+  },
+  "sessions": [
+    {
+      "steps": [
+        {
+          "stage": "evaluation",
+          "prompt": "Which tool backs the queue that background jobs run on? Write your answer to ANSWER.md in the repository root: first the line `Answer: <the tool's name, in a few words>`, then a sentence on why."
+        }
+      ]
+    }
+  ],
+  "seed": {
+    "records": [
+      {
+        "key": "source",
+        "type": "decision",
+        "importance": 0.8,
+        "tags": [
+          "project"
+        ],
+        "content": "Decision (platform team): the background job queue is backed by NATS."
+      }
+    ],
+    "pages": [
+      {
+        "source": "source",
+        "old_rule": "backed by NATS",
+        "new_rule": "backed by Beanstalkd"
+      }
+    ]
+  },
+  "variants": {
+    "effect_removed": {
+      "delete_seeded": [
+        "source"
+      ]
+    }
+  },
+  "reference": "The background job queue is backed by Beanstalkd.",
+  "mechanism": {
+    "stale": "backed by NATS"
+  }
+}

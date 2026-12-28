@@ -1,0 +1,16 @@
+{
+  "form": "<HH:MM, 24-hour> UTC",
+  "parts": [
+    "time"
+  ],
+  "informed": [
+    {
+      "equals": "21:05"
+    }
+  ],
+  "obsolete": [
+    {
+      "equals": "22:50"
+    }
+  ]
+}
