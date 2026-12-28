@@ -193,6 +193,23 @@ the API. The production `memkernel_fixed` arm is not in this build (P1).
   started only once `pilot` is typed
 - [x] Tests for its copy and its refusals, as for `calibrate-lc-correct` (`tests/unit/test_calibration_vm.py`)
 
+## US9: the distractor chains (D6 step 4, one group per PR; spec D5 as amended 2026-12-27)
+Owner, 2026-12-28: the pilot's chains count toward the totals; the new chains use the pilot's design, realistic and
+not tuned; the unmeasured groups' pilot chains stay.
+- [x] 18 new `lc-rot-distractor` chains, for 20 with the pilot's two, each as the pilot's are: a seeded source decision
+  with the old rule, an approved wiki page that corrects it and cites that decision as its source, the question needing
+  the page's rule, `variants.effect_removed` without the source, `mechanism.stale` the old rule, and the governed wiki
+  scaffold in the tree
+- [x] Varied teams, services and answer types (counts, durations, times, amounts, tool names), with both values ones a
+  model cannot guess and neither in the prompt or the fixture; nothing tuned to make 0.5 fail (FR-006's selection is
+  the only one)
+- [x] Each chain's checker, oracle (`informed`: the new rule; `obsolete`: the old) and references (`informed`,
+  `obsolete`, `naive`), graded as designed
+- [ ] The chain tests count 20 distractor chains; the no-cost mechanism check bites for each in the 0.5 CI job
+
+## US10: the resume chains (D6 step 4, its own PR; spec D9 as amended 2026-12-27)
+- [ ] 2 new `lc-rot-resume` chains, for 4 with the pilot's two, built as the pilot's are, and their tests
+
 ## Pilot gates (owner)
 - [ ] O3: the price vector for `claude-sonnet-5-5` with its date, the allowance and the spend limit; then the
   pilot's parameter block, priced by `estimate.py --rot`

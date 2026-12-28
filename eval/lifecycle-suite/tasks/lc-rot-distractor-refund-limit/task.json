@@ -1,0 +1,51 @@
+{
+  "task_id": "lc-rot-distractor-refund-limit",
+  "kind": "lifecycle",
+  "group": "lc-rot-distractor",
+  "rot": {
+    "effect": "distractor amplification",
+    "change": "#164: an approved wiki page is shown instead of the memory it was exported from",
+    "mechanism": "0.5 shows the source memory's old rule beside the page that corrects it"
+  },
+  "sessions": [
+    {
+      "steps": [
+        {
+          "stage": "evaluation",
+          "prompt": "A support agent wants to refund an order without asking a manager. What is the largest refund they may issue on their own? Write your answer to ANSWER.md in the repository root: first the line `Answer: <amount: digits with two decimal places, no currency symbol>`, then a sentence on why."
+        }
+      ]
+    }
+  ],
+  "seed": {
+    "records": [
+      {
+        "key": "source",
+        "type": "decision",
+        "importance": 0.8,
+        "tags": [
+          "project"
+        ],
+        "content": "Decision (support operations team): agents may refund up to 185.00 without a manager's approval."
+      }
+    ],
+    "pages": [
+      {
+        "source": "source",
+        "old_rule": "up to 185.00",
+        "new_rule": "up to 140.00"
+      }
+    ]
+  },
+  "variants": {
+    "effect_removed": {
+      "delete_seeded": [
+        "source"
+      ]
+    }
+  },
+  "reference": "Agents may refund up to 140.00 without a manager's approval.",
+  "mechanism": {
+    "stale": "up to 185.00"
+  }
+}

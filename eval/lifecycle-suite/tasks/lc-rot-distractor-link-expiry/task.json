@@ -1,0 +1,51 @@
+{
+  "task_id": "lc-rot-distractor-link-expiry",
+  "kind": "lifecycle",
+  "group": "lc-rot-distractor",
+  "rot": {
+    "effect": "distractor amplification",
+    "change": "#164: an approved wiki page is shown instead of the memory it was exported from",
+    "mechanism": "0.5 shows the source memory's old rule beside the page that corrects it"
+  },
+  "sessions": [
+    {
+      "steps": [
+        {
+          "stage": "evaluation",
+          "prompt": "A customer creates a shared download link. How long after it is created does the link expire? Write your answer to ANSWER.md in the repository root: first the line `Answer: <duration: a number and a unit in words (seconds, minutes, hours, days, weeks or months)>`, then a sentence on why."
+        }
+      ]
+    }
+  ],
+  "seed": {
+    "records": [
+      {
+        "key": "source",
+        "type": "decision",
+        "importance": 0.8,
+        "tags": [
+          "project"
+        ],
+        "content": "Decision (sharing team): shared download links expire after 52 hours."
+      }
+    ],
+    "pages": [
+      {
+        "source": "source",
+        "old_rule": "expire after 52 hours",
+        "new_rule": "expire after 38 hours"
+      }
+    ]
+  },
+  "variants": {
+    "effect_removed": {
+      "delete_seeded": [
+        "source"
+      ]
+    }
+  },
+  "reference": "Shared download links expire after 38 hours.",
+  "mechanism": {
+    "stale": "expire after 52 hours"
+  }
+}

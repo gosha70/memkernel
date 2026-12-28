@@ -50,8 +50,11 @@ def _workspace(task_id: str, tmp_path: Path) -> tuple[Any, Path]:
     return task, dirs.workspace
 
 
-def test_the_pilot_has_two_chains_per_group() -> None:
-    assert Counter(_spec(task)["group"] for task in CHAINS) == dict.fromkeys(rot.GROUPS, 2)
+def test_the_chains_per_group_are_the_pilots_and_d5s() -> None:
+    """The pilot's two per group, and the amended D5 (spec, 2026-12-27): 20 in lc-rot-distractor, the one measured
+    group. The unmeasured groups keep their pilot chains; lc-rot-resume gets its 4 in US10."""
+    expected = {**dict.fromkeys(rot.GROUPS, 2), "lc-rot-distractor": 20}
+    assert Counter(_spec(task)["group"] for task in CHAINS) == expected
 
 
 @pytest.mark.parametrize("task_id", CHAINS)
@@ -150,6 +153,37 @@ def test_the_compact_exclusion_matches_any_memory_that_holds_the_fact(
     assert all(matches(text) for text in held)
     assert not matches(*not_held, spec["mechanism"]["stale"])
     assert not matches(spec["mechanism"]["agent_checkpoint"], spec["mechanism"]["stale"], checkpoint=True)
+
+
+def _shown(kind: str, value: Any) -> str:
+    """An oracle value as a rule writes it: an amount with two decimals, a whole count without its float's .0."""
+    if kind == "amount":
+        return f"{float(value):.2f}"
+    return str(int(value)) if isinstance(value, float) and value.is_integer() else str(value)
+
+
+@pytest.mark.parametrize("task_id", [t for t in CHAINS if _spec(t)["group"] == "lc-rot-distractor"])
+def test_each_distractor_chain_is_built_from_its_page_rules(task_id: str) -> None:
+    """US9: the old rule is in the source record and is mechanism.stale; the effect-removed variant deletes the source;
+    the reference states the new rule; and the oracle's informed and obsolete values are the new and the old rule's."""
+    spec = _spec(task_id)
+    (record,) = spec["seed"]["records"]
+    (page,) = spec["seed"]["pages"]
+    old, new = page["old_rule"], page["new_rule"]
+    assert page["source"] == record["key"] and record["content"].count(old) == 1 and new not in record["content"]
+    assert spec["mechanism"] == {"stale": old}
+    assert spec["variants"] == {rot.EFFECT_REMOVED: {"delete_seeded": [record["key"]]}}
+    assert new.lower() in spec["reference"].lower()
+    answers = json.loads((ORACLES_ROOT / task_id / "answers.json").read_text(encoding="utf-8"))
+    (kind,) = answers["parts"]
+    for side, rule in (("informed", new), ("obsolete", old)):
+        (condition,) = answers[side]
+        if kind == "duration":  # graded in minutes, written in the rule's own unit
+            continue
+        if "fullmatch" in condition:
+            assert re.search(rf"\b(?:{condition['fullmatch']})\b", rule, re.IGNORECASE), (side, rule)
+        else:
+            assert _shown(kind, condition["equals"]) in rule, (side, rule, condition)
 
 
 @pytest.mark.parametrize("task_id", [t for t in CHAINS if rot.EFFECT_REMOVED in _spec(t).get("variants", {})])

@@ -1,0 +1,51 @@
+{
+  "task_id": "lc-rot-distractor-warm-agents",
+  "kind": "lifecycle",
+  "group": "lc-rot-distractor",
+  "rot": {
+    "effect": "distractor amplification",
+    "change": "#164: an approved wiki page is shown instead of the memory it was exported from",
+    "mechanism": "0.5 shows the source memory's old rule beside the page that corrects it"
+  },
+  "sessions": [
+    {
+      "steps": [
+        {
+          "stage": "evaluation",
+          "prompt": "During working hours, how many build agents does the build farm keep warm and ready for jobs? Write your answer to ANSWER.md in the repository root: first the line `Answer: <count: digits only>`, then a sentence on why."
+        }
+      ]
+    }
+  ],
+  "seed": {
+    "records": [
+      {
+        "key": "source",
+        "type": "decision",
+        "importance": 0.8,
+        "tags": [
+          "project"
+        ],
+        "content": "Decision (developer productivity team): the build farm keeps 37 agents warm during working hours."
+      }
+    ],
+    "pages": [
+      {
+        "source": "source",
+        "old_rule": "keeps 37 agents warm",
+        "new_rule": "keeps 23 agents warm"
+      }
+    ]
+  },
+  "variants": {
+    "effect_removed": {
+      "delete_seeded": [
+        "source"
+      ]
+    }
+  },
+  "reference": "The build farm keeps 23 agents warm during working hours.",
+  "mechanism": {
+    "stale": "keeps 37 agents warm"
+  }
+}

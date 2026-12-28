@@ -27,6 +27,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **18 more `lc-rot-distractor` chains** (#170, D6 step 4; the spec's D5 as amended on 2026-12-27). With the pilot's
+  two, the one measured context-rot group has 20 chains for its calibration. Each is built as the pilot's are: a
+  seeded source decision with the old rule, an approved wiki page that corrects it and cites that decision as its
+  source, and a question that needs the page's rule. They cover other teams and services, and counts, durations,
+  times, amounts and tool names, with values a model cannot guess.
 - **`vm.sh pilot`** (#170): starts the paid context-rot pilot from the Mac. It copies the parameter block that
   `eval/lifecycle-suite/pilot/PARAMETERS_COMMIT` names into the VM, refused unless that commit adds only
   `pilot/pilot-parameters.md` to the image's commit, mounts it read-only at `/prereg`, and asks for the key,

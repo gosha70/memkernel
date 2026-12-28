@@ -1,0 +1,51 @@
+{
+  "task_id": "lc-rot-distractor-usage-cutoff",
+  "kind": "lifecycle",
+  "group": "lc-rot-distractor",
+  "rot": {
+    "effect": "distractor amplification",
+    "change": "#164: an approved wiki page is shown instead of the memory it was exported from",
+    "mechanism": "0.5 shows the source memory's old rule beside the page that corrects it"
+  },
+  "sessions": [
+    {
+      "steps": [
+        {
+          "stage": "evaluation",
+          "prompt": "Usage recorded after a certain time goes into the next day's report. At what time is the daily usage report cut off? Write your answer to ANSWER.md in the repository root: first the line `Answer: <HH:MM, 24-hour> UTC`, then a sentence on why."
+        }
+      ]
+    }
+  ],
+  "seed": {
+    "records": [
+      {
+        "key": "source",
+        "type": "decision",
+        "importance": 0.8,
+        "tags": [
+          "project"
+        ],
+        "content": "Decision (billing team): the daily usage report is cut off at 22:50 UTC."
+      }
+    ],
+    "pages": [
+      {
+        "source": "source",
+        "old_rule": "cut off at 22:50 UTC",
+        "new_rule": "cut off at 21:05 UTC"
+      }
+    ]
+  },
+  "variants": {
+    "effect_removed": {
+      "delete_seeded": [
+        "source"
+      ]
+    }
+  },
+  "reference": "The daily usage report is cut off at 21:05 UTC.",
+  "mechanism": {
+    "stale": "cut off at 22:50 UTC"
+  }
+}

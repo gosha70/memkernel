@@ -1,0 +1,51 @@
+{
+  "task_id": "lc-rot-distractor-settlement-batch",
+  "kind": "lifecycle",
+  "group": "lc-rot-distractor",
+  "rot": {
+    "effect": "distractor amplification",
+    "change": "#164: an approved wiki page is shown instead of the memory it was exported from",
+    "mechanism": "0.5 shows the source memory's old rule beside the page that corrects it"
+  },
+  "sessions": [
+    {
+      "steps": [
+        {
+          "stage": "evaluation",
+          "prompt": "At what time does the nightly settlement batch start? Write your answer to ANSWER.md in the repository root: first the line `Answer: <HH:MM, 24-hour> UTC`, then a sentence on why."
+        }
+      ]
+    }
+  ],
+  "seed": {
+    "records": [
+      {
+        "key": "source",
+        "type": "decision",
+        "importance": 0.8,
+        "tags": [
+          "project"
+        ],
+        "content": "Decision (payments team): the nightly settlement batch starts at 03:20 UTC."
+      }
+    ],
+    "pages": [
+      {
+        "source": "source",
+        "old_rule": "starts at 03:20 UTC",
+        "new_rule": "starts at 04:55 UTC"
+      }
+    ]
+  },
+  "variants": {
+    "effect_removed": {
+      "delete_seeded": [
+        "source"
+      ]
+    }
+  },
+  "reference": "The nightly settlement batch starts at 04:55 UTC.",
+  "mechanism": {
+    "stale": "starts at 03:20 UTC"
+  }
+}
