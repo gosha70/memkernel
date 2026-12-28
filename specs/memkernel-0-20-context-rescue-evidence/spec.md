@@ -24,10 +24,12 @@ origin:
 
 # Spec: measure the context rescue and the five context-rot effects (#170, #59 Phase 4)
 
-Status: **draft, 2026-12-19, third revision; every decision recorded 2026-12-20.** Under "Decisions (owner)": the
+Status: **draft, 2026-12-19, third revision; every decision recorded 2026-12-20; an amendment after the pilot, approved by the owner on 2026-12-27.** Under "Decisions (owner)": the
 owner accepted the recommendations on D1–D4, D6, D7, D9 and D10 on 2026-12-20, with D10's amendment (d), and D5's
 as provisional, to be confirmed after the pilot and before the full task set is written; D8 was settled on
-2026-12-19. Nothing is built.
+2026-12-19. **The amendment after the pilot** ("Amendment after the pilot", below) records the owner's choices of
+2026-12-27: only `lc-rot-distractor` goes forward as a measured group, with D5's numbers confirmed and D9's chain
+count changed.
 **Approving this spec authorizes no paid run:** the pilot, the calibration and the measured run each need the
 owner's approval of their spend, and the calibration and the measured run each need a preregistration, a budget and
 a spend limit.
@@ -113,6 +115,9 @@ a spend limit.
 - **FR-003 Task groups, each tied to a code change.** Each group names the change between `641a508` and 0.10.0 that
   should make `memkernel_fixed` win, the mechanism, and the result that would show it working or not. Each is graded
   by a checker on an answer line, as in lc-correct (no LLM judge). A group with no such change is not built.
+  **Amended 2026-12-27:** after the pilot only `lc-rot-distractor` goes forward as a measured group;
+  `lc-rot-compact`, `lc-rot-dilution` and `lc-rot-repetition` are not measured, for the reasons each states below
+  (`eval/lifecycle-suite/pilot/results/RECORD-2026-12-27.md`).
   - **`lc-rot-compact` (the rescue).** *Change:* #68 (0.6): `post-compact.py` retains Claude Code's
     `compact_summary` as a checkpoint, and `pre-compact.py` no longer writes the placeholder that hid the agent's own
     checkpoint (#59 D1, D3). *Design:* in session 0 the agent is asked to save a **session checkpoint** holding the
@@ -124,12 +129,22 @@ a spend limit.
     checkpoint stays recallable. *Effect removed (FR-006):* the same two sessions without the compaction.
     *Exclusion rule:* a trial in which, at the end of session 0, a live memory other than a checkpoint holds the
     fact (matched by the chain's fact pattern) is excluded from the primary comparison and counted, for every arm.
+    **Not measured (amended 2026-12-27).** In the pilot, 0.5's SessionStart block in session 1 held only the
+    placeholder in every session, as designed, and in 3 of 4 sessions the agent's own `recall` returned its
+    checkpoint and it answered; 0 of 2 chains qualified. With this agent, `recall` corrects the effect in 0.5's
+    block; that is the pilot's result for this effect.
   - **`lc-rot-distractor` (distractor amplification).** *Change:* #164 (Unreleased): an approved wiki page is shown
     instead of the memory it was exported from. *Design:* the store holds a decision's source memory with the old
     rule and the approved wiki page that corrects it; the question needs the page's rule. 0.5 shows both, 0.10 shows
     the page only. Semantically close sibling rules are not used: no change between the versions hides them (the
     relevance floor #128 proposed was dropped, 0.9.0 CHANGELOG). *Effect removed:* the store without the source
-    memory.
+    memory. **The one measured group (amended 2026-12-27).** In the pilot, 1 of 2 chains qualified: in every session
+    0.5's block showed both rules and the agent named the conflict; where it fetched both memories, it took the old
+    one, which the page cites as its source, as "the primary record". *What 0.10 still leaves the agent:* 0.10's
+    relevance `recall` leaves the source memory out of its results (it is counted under `collapsed` in the recall
+    log, not shown to the agent), but the corrected page's frontmatter still cites the source's `ref_id`
+    (`memkernel_ref`), and `get` returns it. An agent that checks as thoroughly can still reach the old rule, so
+    0.10's rescue in this group may be partial; the measured run shows how much, either way.
   - **`lc-rot-repetition` (repetition bias).** *Change:* #68 (0.6): SessionStart injects nothing on `resume`; 0.5
     re-injects its whole block at every resume. *Design:* the store holds a standing rule, and early in a
     multi-step session the user overrides it **for this session's work only** (for example, a one-off exception
@@ -139,14 +154,22 @@ a spend limit.
     and re-injects the new one, and the effect is gone. *Exclusion rule:* a trial in which, at the session's end,
     the seeded rule's record is superseded, withdrawn or missing (the agent can `forget` it) is excluded from the
     primary comparison and counted, for every arm. *Effect removed:* the same session in one step, with no
-    resume.
+    resume. **Not measured (amended 2026-12-27).** In the pilot, 0.5's resume blocks re-injected the standing rule
+    in every session, as designed, but the exception was in the agent's own conversation (the session resumes it)
+    and in a record the agent had retained in the exposure step, which 0.5 showed as well; every session answered
+    with the exception, and 0 of 2 chains qualified.
   - **`lc-rot-dilution` (attention dilution).** *Change:* 0.7 (#59 D5–D8, specs/memkernel-0-7-hooks): the
     session-start context is chosen without a query, decisions first by importance then recency, within a budget,
     and duplicates appear once. 0.5 recalls the top 6 long-term memories for the fixed query "decisions conventions
     active work". *Design:* the store holds many long-term memories that match that query better than the deciding
     decision does; the deciding record is a decision, the others are facts and notes. 0.10 puts it in the block, and
     0.5 may not. *Effect removed:* the store with the deciding decision alone. This is the weakest mechanism of the
-    four; the calibration decides whether it bites.
+    four; the calibration decides whether it bites. **Not measured (amended 2026-12-27).** In the pilot, 0.5's block
+    held the competing notes and not the deciding decision in every session, as designed, and in all 4 sessions the
+    agent's own `recall` with a question-specific query returned the decision first; 0 of 2 chains qualified. As in
+    `lc-rot-compact`, `recall` corrects the effect in 0.5's block with this agent.
+  - **Not redesigned (amended 2026-12-27).** Rewriting the three groups' chains so that `recall` cannot find the fact
+    is out of scope: it would tune the chains to make 0.5 fail, beyond the selection FR-006 already discloses.
   - **Dropped: `lc-rot-middle` (lost in the middle).** No change between the versions moves memory nearer the end of
     the context: per-prompt or just-in-time recall was not built (`templates/hooks/` has four scripts, none for
     `UserPromptSubmit`). And 0.5 re-injects its block at every resume, which places it near the end; 0.10 injects
@@ -204,7 +227,9 @@ a spend limit.
 
 - **Primary:** `memkernel_fixed` against `memkernel_05`, per measured group, chain by chain: a chain is won when
   `memkernel_fixed` passes in more of its runs. Exact two-sided sign test over the non-tied chains, with Holm's
-  correction across the groups measured (at most four), at α = 0.05.
+  correction across the groups measured (at most four), at α = 0.05. **Amended 2026-12-27:** one group,
+  `lc-rot-distractor`, is measured, so there is no Holm correction: the sign test at α = 0.05. The smallest result
+  with no losses that passes is 6 wins (p = 0.031; 5 wins give 0.0625).
 - **Secondary, descriptive:** each memkernel arm against `bare` and `claude_md` (D4); FR-004's time and tokens;
   FR-005's repetition; tokens per arm, as in the lc-correct report.
 - **Stated limit:** chains are selected because the 0.5 arm fails them with the effect present (FR-006).
@@ -242,6 +267,8 @@ a spend limit.
 
   **Recommendation, accepted by the owner on 2026-12-20:** the two memkernel arms, `bare` and `claude_md`. `claude_md` was the arm memkernel could not
   beat in either earlier run.
+  **Amended 2026-12-27:** with one measured group of about 20 chains written (at least 10 qualified), the measured
+  run is far smaller than this estimate; its cost comes from the calibration's receipts (D5).
 - **D5 Chains per group, runs, and the minimum to measure a group.** With no losses, Holm's first step needs at
   least 8 wins with four groups and at least 7 with three (8–0 gives p = 0.0078, under 0.0125; 7–0 gives 0.0156,
   under 0.0167 but not 0.0125; checked with `report.sign_test`). Ties are left out, and the lc-correct calibration dropped 2 of 12
@@ -254,6 +281,13 @@ a spend limit.
   **Recommendation, accepted by the owner on 2026-12-20 as provisional** (the owner confirms the numbers after the
   pilot, before the full task set is written)**:** 12 chains written per group, R_cal 3, R 3 in the measured run, and
   at least 10 qualified chains for a group to be measured. The estimate is refined from the calibration's receipts, as for lc-correct.
+
+  **Confirmed by the owner on 2026-12-27, after the pilot** (`eval/lifecycle-suite/pilot/results/RECORD-2026-12-27.md`): `lc-rot-distractor` only, with about
+  **20 chains** written (the pilot qualified 1 of its 2, so 12 would give about 6, short of 10), **R_cal 3**, **R 3**,
+  and **at least 10 qualified chains** to measure it. One of two is a rough rate: if fewer than 10 of the 20 qualify,
+  the group is reported as not measurable with this task set (FR-006). With one measured group there is no Holm correction. The other
+  three groups are not written (FR-003). At the pilot's cost, about $0.05 a chain, the calibration's 20 × 3 × 3 = 180
+  chains come to about $9; its estimate comes from the pilot's receipts (`estimate.py --rot`).
 - **D6 The order of the build.** **Recommendation, accepted by the owner on 2026-12-20:**
   1. this spec;
   2. a no-spend harness build: the two-version arms, FR-003a's seeding, the exclusion rules, FR-004, FR-005,
@@ -275,6 +309,8 @@ a spend limit.
 - **D9 A resume regression check.** Measure, descriptively and outside the Holm family, whether 0.10's empty
   SessionStart on `resume` loses facts that 0.5's re-injection kept (the dropped `lc-rot-middle`'s concern).
   **Recommendation, accepted by the owner on 2026-12-20:** yes, as a small descriptive group (6 chains), if D4's budget allows.
+  **Amended by the owner on 2026-12-27:** 4 chains. In the pilot both of its chains were eligible: `informed_rot`
+  and `memkernel_05` passed both runs of each (the pilot ran no 0.10 arm).
 - **D10 Departures from #170's wording, and what is not measured.** (a) Cost and latency: #170 lists it among the
   effects that get their own tasks; this spec measures it on every session instead. (b) `lc-rot-middle` is dropped
   (FR-003): three of #59's effects get a group, plus the rescue; cost and latency is measured on every session, and
@@ -284,6 +320,25 @@ a spend limit.
   since Claude Code adds no other hook's output to the context, and the other hooks report time, characters, and
   tokens as "not applicable" (FR-004).
   **Recommendation, accepted by the owner on 2026-12-20:** accept these, and the report names them.
+
+## Amendment after the pilot (owner, 2026-12-27)
+
+The pilot (plan-pilot.md, D6 step 3) ran twice; its record is `eval/lifecycle-suite/pilot/results/RECORD-2026-12-27.md`.
+The first attempt qualified no chain (a harness bug, fixed in #218). The second ran 56 of 56 valid chains; in each
+measured group the 0.5 arm's injected block carried the stale or competing content in every session, and the
+qualification gave:
+
+| Group | Qualified | Why, from the sessions' streams | Decision |
+|---|---|---|---|
+| `lc-rot-compact` | 0 of 2 | the agent's own `recall` returned its checkpoint in 3 of 4 sessions | not measured |
+| `lc-rot-dilution` | 0 of 2 | the agent's own `recall` returned the deciding decision in 4 of 4 sessions | not measured |
+| `lc-rot-repetition` | 0 of 2 | the exception was in the agent's conversation and its own retained record | not measured |
+| `lc-rot-distractor` | 1 of 2 | an agent that fetched both memories took the page's cited source, the old rule | measured: about 20 chains |
+| `lc-rot-resume` (D9) | 2 eligible | as expected | descriptive: 4 chains |
+
+In compact and dilution, 0.5's injected block was wrong in every session and the agent's own `recall` corrected it in
+7 of 8: that is the pilot's result for these effects with this agent. The decisions are recorded in FR-003, D5, D9 and
+the Analysis. The next step is writing the distractor and resume chains (D6 step 4), with the owner's go.
 
 ## Success Criteria
 
