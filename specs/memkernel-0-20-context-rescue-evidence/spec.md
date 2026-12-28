@@ -24,12 +24,12 @@ origin:
 
 # Spec: measure the context rescue and the five context-rot effects (#170, #59 Phase 4)
 
-Status: **draft, 2026-12-19, third revision; every decision recorded 2026-12-20; an amendment after the pilot drafted 2026-12-27, for the owner's approval.** Under "Decisions (owner)": the
+Status: **draft, 2026-12-19, third revision; every decision recorded 2026-12-20; an amendment after the pilot, approved by the owner on 2026-12-27.** Under "Decisions (owner)": the
 owner accepted the recommendations on D1–D4, D6, D7, D9 and D10 on 2026-12-20, with D10's amendment (d), and D5's
 as provisional, to be confirmed after the pilot and before the full task set is written; D8 was settled on
 2026-12-19. **The amendment after the pilot** ("Amendment after the pilot", below) records the owner's choices of
 2026-12-27: only `lc-rot-distractor` goes forward as a measured group, with D5's numbers confirmed and D9's chain
-count changed; it takes effect when the owner approves it.
+count changed.
 **Approving this spec authorizes no paid run:** the pilot, the calibration and the measured run each need the
 owner's approval of their spend, and the calibration and the measured run each need a preregistration, a budget and
 a spend limit.
@@ -267,6 +267,8 @@ a spend limit.
 
   **Recommendation, accepted by the owner on 2026-12-20:** the two memkernel arms, `bare` and `claude_md`. `claude_md` was the arm memkernel could not
   beat in either earlier run.
+  **Amended 2026-12-27:** with one measured group of about 20 chains written (at least 10 qualified), the measured
+  run is far smaller than this estimate; its cost comes from the calibration's receipts (D5).
 - **D5 Chains per group, runs, and the minimum to measure a group.** With no losses, Holm's first step needs at
   least 8 wins with four groups and at least 7 with three (8–0 gives p = 0.0078, under 0.0125; 7–0 gives 0.0156,
   under 0.0167 but not 0.0125; checked with `report.sign_test`). Ties are left out, and the lc-correct calibration dropped 2 of 12
@@ -336,8 +338,7 @@ qualification gave:
 
 In compact and dilution, 0.5's injected block was wrong in every session and the agent's own `recall` corrected it in
 7 of 8: that is the pilot's result for these effects with this agent. The decisions are recorded in FR-003, D5, D9 and
-the Analysis. The next step is writing the distractor and resume chains (D6 step 4), after the owner approves this
-amendment.
+the Analysis. The next step is writing the distractor and resume chains (D6 step 4), with the owner's go.
 
 ## Success Criteria
 
