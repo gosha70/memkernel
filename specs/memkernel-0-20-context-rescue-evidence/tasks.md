@@ -210,6 +210,19 @@ not tuned; the unmeasured groups' pilot chains stay.
 ## US10: the resume chains (D6 step 4, its own PR; spec D9 as amended 2026-12-27)
 - [x] 2 new `lc-rot-resume` chains, for 4 with the pilot's two, built as the pilot's are, and their tests
 
+## US11: the rot calibration's mode (no spend; owner, 2026-12-28)
+- [x] `estimate.py --rot` takes `pilot_receipts` as a non-empty list of the pilot's committed receipts files, read in
+  order (the measured invocation's, then the resume invocation's), never a file joined at run time
+- [x] `run.sh calibrate-rot`: the `phase: calibration` block at `/prereg/calibration-parameters.md`, checked and run as
+  `pilot` is (refused before the key unless the block is the calibration's, the image's Claude Code version and the
+  limit are the block's, and the estimate plus 30 percent is within the limit; two runner invocations; both runs
+  scanned); `pilot` and `calibrate-rot` share `rot_phase`
+- [x] `vm.sh calibrate-rot`: the block from the commit `eval/lifecycle-suite/rot-calibration/PARAMETERS_COMMIT` names,
+  refused unless that commit adds only `rot-calibration/calibration-parameters.md` to the image's commit
+- [x] Tests for both modes' refusals, as for `pilot`
+- [ ] Then, each with its own go: the calibration image with the 0.5 runtime only (P3's departure), the block and its
+  marker, and the paid calibration
+
 ## Pilot gates (owner)
 - [ ] O3: the price vector for `claude-sonnet-5-5` with its date, the allowance and the spend limit; then the
   pilot's parameter block, priced by `estimate.py --rot`

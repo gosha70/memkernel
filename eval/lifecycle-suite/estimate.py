@@ -87,7 +87,8 @@ ROT_REQUIRED = (
     "invalid_allowance",
     "spend_limit_usd",
 )
-ROT_PILOT_RECEIPTS = "pilot_receipts"  # the calibration's and the measured run's: the pilot's receipts, by path
+ROT_PILOT_RECEIPTS = "pilot_receipts"  # the calibration's and the measured run's: the pilot's committed receipts files,
+# listed in the order they are read (the pilot's measured invocation, then its resume invocation)
 # G1's pilot proxy: the largest arm-specific mean chain cost among 0.5's 150 measured lc-compact chains, each chain
 # with its compaction estimate priced as input ($0.237997, placebo, at the 0.5 preregistration's 2026-10-26 prices)
 PILOT_PROXY_RECEIPTS = "eval/lifecycle-suite/results/measured-20261027T002737Z/receipts.jsonl"
@@ -329,6 +330,10 @@ def load_rot_parameters(text: str) -> dict[str, Any]:
         raise ValueError(
             f"the parameters lack {ROT_PILOT_RECEIPTS}: the {parameters['phase']} is priced from the pilot"
         )
+    if ROT_PILOT_RECEIPTS in parameters:
+        files = parameters[ROT_PILOT_RECEIPTS]
+        if not (isinstance(files, list) and files and all(isinstance(f, str) and f for f in files)):
+            raise ValueError(f"{ROT_PILOT_RECEIPTS} must be a non-empty list of receipts files, read in order")
     tasks = parameters["tasks"]
     if not (
         isinstance(tasks, list) and tasks and all(isinstance(t, str) for t in tasks) and len(set(tasks)) == len(tasks)
@@ -483,8 +488,10 @@ def _rot_main(args: argparse.Namespace) -> int:
         print("\n".join(rot_runner_args(parameters, args.invocation)))
         return 0
     try:
-        source = PILOT_PROXY_RECEIPTS if parameters["phase"] == "pilot" else str(parameters[ROT_PILOT_RECEIPTS])
-        result = rot_estimate(parameters, read_receipts(args.repo / source))
+        sources = [PILOT_PROXY_RECEIPTS] if parameters["phase"] == "pilot" else list(parameters[ROT_PILOT_RECEIPTS])
+        receipts = [receipt for source in sources for receipt in read_receipts(args.repo / source)]
+        source = ", ".join(sources)
+        result = rot_estimate(parameters, receipts)
     except (OSError, ValueError) as exc:
         print(f"estimate: {exc}", file=sys.stderr)
         return 1

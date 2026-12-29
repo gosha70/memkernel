@@ -364,6 +364,10 @@ settings; any change to the published runs' receipts or reports.
   model, and logs peak disk use.
 - **P3 A separate image PR.** The pilot image may contain only the 0.5 runtime. The final calibration and the
   measured run should preferably share one final image with both pinned runtimes.
+  **Departure (owner, 2026-12-28):** the calibration's image is built now with the 0.5 runtime only, after US11
+  merges, not as the one final image. The calibration runs only `informed_rot` and `memkernel_05`, and what must
+  match between the calibration and the measured run is pinned: the 0.5 runtime's files, Claude Code 2.1.288, the
+  model and the chains.
 - **P4 Test chains under `tests/fixtures/lc-rot/`.**
 - **P5 Four PRs:**
   1. runtimes, executable and artifact pinning, the test arms, the schema guard, and the 0.5 CI job (US1);

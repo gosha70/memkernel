@@ -156,6 +156,10 @@ Entry point modes (`run.sh`):
   in it. The second does not start when the first fails. `scan_secrets.py` scans both, as for `calibrate`.
   `qualify.py --rot` reads the two runs' receipts files concatenated into one, and both files are committed with its
   result.
+- **`calibrate-rot`:** the #170 context-rot calibration, as its parameter block mounted at
+  `/prereg/calibration-parameters.md` fixes it: checked and run as `pilot` is, with `phase: calibration`. The block's
+  `pilot_receipts` lists the pilot's committed receipts files in the order they are read (the measured invocation's,
+  then the resume invocation's), and `estimate.py --rot` prices each group and condition from their means.
 
 The run must print no `WARNING: image paths overridden` line, and the run
 directory must contain no `overrides.txt`. Those overrides exist for the
@@ -359,6 +363,24 @@ workspace ID and the workspace's spend limit, and `run.sh pilot` checks the bloc
 used. Then fetch the two runs (`<run>-measured`, `<run>-resume`), concatenate their `receipts.jsonl` into one file,
 and qualify the chains: `qualify.py --rot --receipts <the concatenated file> --runs 2 --out qualified.json`. Both
 receipts files are committed with the result.
+
+### The #170 rot calibration
+
+After the owner approves the calibration's parameter block, it is committed as
+`eval/lifecycle-suite/rot-calibration/calibration-parameters.md` on top of the image's commit, and that commit's SHA
+is then committed in `eval/lifecycle-suite/rot-calibration/PARAMETERS_COMMIT`. Build the image at the commit before
+the block, then:
+
+```bash
+git switch main && git pull          # HEAD must hold eval/lifecycle-suite/rot-calibration/PARAMETERS_COMMIT
+caffeinate -i $V calibrate-rot
+```
+
+`$V calibrate-rot` refuses as `$V pilot` does, copies the block into the VM and mounts it read-only at
+`/prereg/calibration-parameters.md`. After you type `calibrate-rot`, it asks for the key, the workspace ID and the
+workspace's spend limit. Then fetch the two runs and qualify the chains on their receipts, concatenated in the same
+order: `qualify.py --rot --receipts <the concatenated file> --runs <R_cal> --out qualified.json`. Both receipts files
+are committed with the result.
 
 ### The lc-correct measured run (#168 step 8)
 

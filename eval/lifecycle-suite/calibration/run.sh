@@ -18,6 +18,8 @@
 #              are the block's, and its estimate (estimate.py --rot) is within the limit; then the calibration slots,
 #              with memkernel_05 on the image's 0.5 runtime, in two runner invocations (the four measured groups,
 #              then lc-rot-resume: a run's slots must suit every task in it), then the secret scan of both
+#   calibrate-rot  the #170 context-rot calibration as its parameter block (mounted at /prereg, phase calibration,
+#              priced from the pilot's committed receipts) fixes it, checked and run as pilot is
 set -euo pipefail
 
 # Image paths; the variables exist so tests can run this script outside the image (tests/unit/test_calibration_run.py).
@@ -33,12 +35,14 @@ case "$mode" in
   measure) label=measured ;;
   claude-md-check) label=claude-md-check ;;
   pilot) label=pilot ;;
+  calibrate-rot) label=rot-calibration ;;
   *) label=calibration ;;
 esac
 run_id=${CALIBRATION_RUN_ID:-$label-$(date -u +%Y%m%dT%H%M%SZ)}
 preregistration=${MEASURED_PREREGISTRATION:-/prereg/preregistration.md}
 calibration_preregistration=${CALIBRATION_PREREGISTRATION:-/prereg/calibration-preregistration.md}
 pilot_parameters=${PILOT_PARAMETERS:-/prereg/pilot-parameters.md}
+rot_calibration_parameters=${ROT_CALIBRATION_PARAMETERS:-/prereg/calibration-parameters.md}
 run_dirs=("$run_id")   # the runs finish scans: one per runner invocation (two in pilot)
 
 preflight() {
@@ -156,6 +160,51 @@ finish() {  # $1 = the runner's exit status; scans each run (partial output afte
   exit "$status"
 }
 
+rot_phase() {  # $1 = the block's phase (pilot or calibration), $2 = the block: the #170 context-rot runs
+  local phase=$1 block=$2 claude_code limit arg
+  if [ ! -f "$block" ]; then
+    echo "$mode: no parameter block at $block (mount the approved $phase block at /prereg)" >&2
+    exit 1
+  fi
+  echo "$phase parameters: $block sha256 $(sha256sum "$block" | cut -d' ' -f1)"
+  mk05=${LC_MK05_RUNTIME:?LC_MK05_RUNTIME, the 0.5 runtime in the image, is not set}
+  claude_code=$(claude --version | awk '{print $1}')
+  limit=${MEASURED_SPEND_LIMIT:?MEASURED_SPEND_LIMIT, the spend limit of the workspace in USD, is required}
+  # Before the key: the block is the phase's, the image's Claude Code version and the Console's limit are the
+  # block's, and the estimate plus the preflight margin is within the limit.
+  checks=(--rot --preregistration "$block" --phase "$phase" --claude-code-version "$claude_code")
+  python3 "$suite/estimate.py" "${checks[@]}" --limit "$limit" \
+    || { echo "$mode: refused before any paid session" >&2; exit 1; }
+  measured_args=() resume_args=()
+  while IFS= read -r arg; do [ -n "$arg" ] && measured_args+=("$arg"); done \
+    < <(python3 "$suite/estimate.py" "${checks[@]}" --runner-args --invocation measured)
+  while IFS= read -r arg; do [ -n "$arg" ] && resume_args+=("$arg"); done \
+    < <(python3 "$suite/estimate.py" "${checks[@]}" --runner-args --invocation resume)
+  if [ "${#measured_args[@]}" -gt 0 ]; then
+    model=${measured_args[${#measured_args[@]}-1]}   # the arguments end with --model MODEL
+  elif [ "${#resume_args[@]}" -gt 0 ]; then
+    model=${resume_args[${#resume_args[@]}-1]}
+  else
+    echo "$mode: the block names no task; refused before any paid session" >&2
+    exit 1
+  fi
+  preflight
+  run_dirs=("$run_id-measured" "$run_id-resume")
+  common=(--run-root "$runs" --preregistration "$block" --code-sha "$CODE_SHA"
+          --memkernel-cmd /opt/mk-venv/bin/memkernel --memkernel-python /opt/mk-venv/bin/python
+          --shared-cache /opt/cache --runtime "mk05=$mk05/venv/bin/python,$mk05/hooks")
+  status=0
+  if [ "${#measured_args[@]}" -gt 0 ]; then
+    python3 "$suite/runner.py" run "${measured_args[@]}" --run-id "$run_id-measured" "${common[@]}" \
+      ${agent_args[@]+"${agent_args[@]}"} || status=$?
+  fi
+  if [ "$status" -eq 0 ] && [ "${#resume_args[@]}" -gt 0 ]; then  # no second invocation after a failed first
+    python3 "$suite/runner.py" run "${resume_args[@]}" --run-id "$run_id-resume" "${common[@]}" \
+      ${agent_args[@]+"${agent_args[@]}"} || status=$?
+  fi
+  finish "$status"
+}
+
 case "$mode" in
   demo)
     python3 "$suite/runner.py" demo
@@ -244,50 +293,13 @@ case "$mode" in
     finish "$status"
     ;;
   pilot)
-    if [ ! -f "$pilot_parameters" ]; then
-      echo "pilot: no parameter block at $pilot_parameters (mount the approved pilot block at /prereg)" >&2
-      exit 1
-    fi
-    echo "pilot parameters: $pilot_parameters sha256 $(sha256sum "$pilot_parameters" | cut -d' ' -f1)"
-    mk05=${LC_MK05_RUNTIME:?LC_MK05_RUNTIME, the 0.5 runtime in the image, is not set}
-    claude_code=$(claude --version | awk '{print $1}')
-    limit=${MEASURED_SPEND_LIMIT:?MEASURED_SPEND_LIMIT, the spend limit of the workspace in USD, is required}
-    # Before the key: the block is the pilot's, the image's Claude Code version and the Console's limit are the
-    # block's, and the estimate plus the preflight margin is within the limit.
-    checks=(--rot --preregistration "$pilot_parameters" --phase pilot --claude-code-version "$claude_code")
-    python3 "$suite/estimate.py" "${checks[@]}" --limit "$limit" \
-      || { echo "pilot: refused before any paid session" >&2; exit 1; }
-    measured_args=() resume_args=()
-    while IFS= read -r arg; do [ -n "$arg" ] && measured_args+=("$arg"); done \
-      < <(python3 "$suite/estimate.py" "${checks[@]}" --runner-args --invocation measured)
-    while IFS= read -r arg; do [ -n "$arg" ] && resume_args+=("$arg"); done \
-      < <(python3 "$suite/estimate.py" "${checks[@]}" --runner-args --invocation resume)
-    if [ "${#measured_args[@]}" -gt 0 ]; then
-      model=${measured_args[${#measured_args[@]}-1]}   # the arguments end with --model MODEL
-    elif [ "${#resume_args[@]}" -gt 0 ]; then
-      model=${resume_args[${#resume_args[@]}-1]}
-    else
-      echo "pilot: the block names no task; refused before any paid session" >&2
-      exit 1
-    fi
-    preflight
-    run_dirs=("$run_id-measured" "$run_id-resume")
-    common=(--run-root "$runs" --preregistration "$pilot_parameters" --code-sha "$CODE_SHA"
-            --memkernel-cmd /opt/mk-venv/bin/memkernel --memkernel-python /opt/mk-venv/bin/python
-            --shared-cache /opt/cache --runtime "mk05=$mk05/venv/bin/python,$mk05/hooks")
-    status=0
-    if [ "${#measured_args[@]}" -gt 0 ]; then
-      python3 "$suite/runner.py" run "${measured_args[@]}" --run-id "$run_id-measured" "${common[@]}" \
-        ${agent_args[@]+"${agent_args[@]}"} || status=$?
-    fi
-    if [ "$status" -eq 0 ] && [ "${#resume_args[@]}" -gt 0 ]; then  # no second invocation after a failed first
-      python3 "$suite/runner.py" run "${resume_args[@]}" --run-id "$run_id-resume" "${common[@]}" \
-        ${agent_args[@]+"${agent_args[@]}"} || status=$?
-    fi
-    finish "$status"
+    rot_phase pilot "$pilot_parameters"
+    ;;
+  calibrate-rot)
+    rot_phase calibration "$rot_calibration_parameters"
     ;;
   *)
-    echo "usage: run.sh [demo|preflight|calibrate|calibrate-lc-correct|measure|claude-md-check|pilot]" >&2
+    echo "usage: run.sh [demo|preflight|calibrate|calibrate-lc-correct|measure|claude-md-check|pilot|calibrate-rot]" >&2
     exit 2
     ;;
 esac
