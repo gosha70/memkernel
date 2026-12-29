@@ -687,7 +687,7 @@ def test_a_failed_first_pilot_invocation_runs_no_second_and_is_still_scanned(tmp
     ("changes", "entered", "message"),
     [
         (
-            {"phase": "calibration", "pilot_receipts": "p.jsonl"},
+            {"phase": "calibration", "pilot_receipts": ["p.jsonl"]},
             None,
             "the block is the calibration's, not the pilot's",
         ),
@@ -724,4 +724,112 @@ def test_no_block_runtime_or_limit_no_pilot(tmp_path: Path, variable: str, messa
         del env[variable]
     completed, calls = _pilot(env)
     assert completed.returncode != 0 and message in completed.stderr
+    assert calls == [] and not Path(env["STUB_CURL_LOG"]).exists()
+
+
+# ── run.sh calibrate-rot: the #170 context-rot calibration (US11) ──
+
+CALIBRATION_TASKS = sorted(t for t in PILOT_TASKS if t.startswith(("lc-rot-distractor-", "lc-rot-resume-")))
+PILOT_RESULTS = "eval/lifecycle-suite/pilot/results"
+PILOT_RECEIPTS = [
+    f"{PILOT_RESULTS}/receipts-20261227T182426Z-measured.jsonl",
+    f"{PILOT_RESULTS}/receipts-20261227T182426Z-resume.jsonl",
+]
+
+
+def _rot_calibration_setup(tmp_path: Path, *, limit: float = 25, **changes: Any) -> dict[str, str]:
+    env = _pilot_setup(tmp_path)  # the stub tools, estimate.py and the logging runner, as for the pilot
+    suite = Path(env["CALIBRATION_SUITE_DIR"])
+    repo = suite.parent.parent
+    for rel in PILOT_RECEIPTS:  # the pilot's committed receipts, which the calibration is priced from
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(SUITE_DIR.parent.parent / rel, repo / rel)
+    parameters: dict[str, Any] = {
+        "phase": "calibration",
+        "model": "claude-sonnet-5-5",
+        "claude_code_version": "2.1.288",
+        "tasks": CALIBRATION_TASKS,
+        "runs_per_slot_per_task": 3,
+        "prices_usd_per_mtok": PILOT_PRICES,
+        "prices_as_of": "2026-12-26",
+        "invalid_allowance": 0.2,
+        "spend_limit_usd": limit,
+        "pilot_receipts": PILOT_RECEIPTS,
+    }
+    parameters.update(changes)
+    parameters = {key: value for key, value in parameters.items() if value is not None}
+    block = tmp_path / "calibration-parameters.md"
+    block.write_text(f"# Calibration\n\n```json\n{json.dumps(parameters)}\n```\n", encoding="utf-8")
+    env.update(
+        CALIBRATION_RUN_ID="rot-calibration-probe",
+        ROT_CALIBRATION_PARAMETERS=str(block),
+        MEASURED_SPEND_LIMIT=str(limit),
+    )
+    del env["PILOT_PARAMETERS"]
+    return env
+
+
+def _calibrate_rot(env: dict[str, str]) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+    completed = subprocess.run(
+        ["bash", str(RUN_SH), "calibrate-rot"], env=env, capture_output=True, text=True, timeout=60, check=False
+    )
+    log = Path(env["STUB_LOG"])
+    return completed, log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+
+
+def test_the_rot_calibration_runs_its_slots_in_two_invocations_priced_from_the_pilot(tmp_path: Path) -> None:
+    env = _rot_calibration_setup(tmp_path)
+    completed, calls = _calibrate_rot(env)
+    assert completed.returncode == 0, completed.stderr
+    assert "calibration parameters: " in completed.stdout and "estimate: the calibration: $" in completed.stdout
+    assert f"priced from {', '.join(PILOT_RECEIPTS)})" in completed.stdout
+    assert "is within the spend limit $25.00" in completed.stdout
+    measured, resume = [call for call in calls if call.startswith("runner ")]
+    for call, run_id in ((measured, "rot-calibration-probe-measured"), (resume, "rot-calibration-probe-resume")):
+        assert f"--run-id {run_id} " in call and f"--preregistration {env['ROT_CALIBRATION_PARAMETERS']}" in call
+        assert "--runs 3 --phase calibration --model claude-sonnet-5-5" in call
+        assert f"--runtime mk05={MK05_ROOT}/venv/bin/python,{MK05_ROOT}/hooks" in call
+    resume_tasks = [t for t in CALIBRATION_TASKS if t.startswith("lc-rot-resume-")]
+    assert re.findall(r"--task (\S+)", measured) == [t for t in CALIBRATION_TASKS if t not in resume_tasks]
+    assert re.findall(r"--task (\S+)", resume) == resume_tasks
+    assert re.findall(r"--slot (\S+)", measured) == [
+        "informed_rot:with_effect", "memkernel_05:with_effect", "memkernel_05:effect_removed"
+    ]  # fmt: skip
+    assert re.findall(r"--slot (\S+)", resume) == ["informed_rot:with_effect", "memkernel_05:with_effect"]
+    runs = Path(env["CALIBRATION_RUNS_DIR"])
+    assert {call for call in calls if call.startswith("scan ")} == {
+        f"scan {runs / 'rot-calibration-probe-measured'}", f"scan {runs / 'rot-calibration-probe-resume'}"
+    }  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("changes", "entered", "message"),
+    [
+        ({"phase": "pilot", "pilot_receipts": None}, None, "the block is the pilot's, not the calibration's"),
+        ({"claude_code_version": "2.1.300"}, None, "runs Claude Code 2.1.288, not the block's 2.1.300"),
+        ({}, "50", "the limit entered, $50.00, is not the preregistered $25.00"),
+        ({"spend_limit_usd": 5}, "5", "exceeds the spend limit $5.00"),
+        ({"pilot_receipts": None}, None, "the parameters lack pilot_receipts"),
+        ({"pilot_receipts": PILOT_RECEIPTS[0]}, None, "must be a non-empty list of receipts files"),
+        ({"pilot_receipts": [*PILOT_RECEIPTS, f"{PILOT_RESULTS}/missing.jsonl"]}, None, "missing.jsonl"),
+    ],
+)
+def test_the_rot_calibration_is_refused_before_the_key(
+    tmp_path: Path, changes: dict[str, Any], entered: str | None, message: str
+) -> None:
+    env = _rot_calibration_setup(tmp_path, **changes)
+    if entered is not None:
+        env["MEASURED_SPEND_LIMIT"] = entered
+    completed, calls = _calibrate_rot(env)
+    assert completed.returncode != 0 and message in completed.stderr, completed.stderr
+    assert "calibrate-rot: refused before any paid session" in completed.stderr
+    assert not any(call.startswith("runner") for call in calls)
+    assert not Path(env["STUB_CURL_LOG"]).exists()  # the key was never used
+
+
+def test_no_block_no_rot_calibration(tmp_path: Path) -> None:
+    env = _rot_calibration_setup(tmp_path)
+    env["ROT_CALIBRATION_PARAMETERS"] = str(tmp_path / "missing.md")
+    completed, calls = _calibrate_rot(env)
+    assert completed.returncode != 0 and "calibrate-rot: no parameter block at" in completed.stderr
     assert calls == [] and not Path(env["STUB_CURL_LOG"]).exists()

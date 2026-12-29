@@ -50,7 +50,7 @@ def _rot_params(phase: str, tasks: list[str], **overrides: Any) -> dict[str, Any
         "spend_limit_usd": 100,
     }
     if phase != "pilot":
-        values["pilot_receipts"] = "pilot.jsonl"
+        values["pilot_receipts"] = ["pilot.jsonl"]
     values.update(overrides)
     return values
 
@@ -154,6 +154,9 @@ def test_the_measured_run_prices_absent_arms_by_the_groups_largest_then_the_larg
     [
         ({"phase": "dress-rehearsal"}, "phase must be one of pilot, calibration, measured"),
         ({"pilot_receipts": None}, "lack pilot_receipts"),
+        ({"pilot_receipts": "pilot.jsonl"}, "must be a non-empty list of receipts files"),
+        ({"pilot_receipts": []}, "must be a non-empty list of receipts files"),
+        ({"pilot_receipts": ["a.jsonl", ""]}, "must be a non-empty list of receipts files"),
         ({"tasks": ["lc-compact-a"]}, "belongs to no context-rot group"),
         ({"tasks": ["lc-rot-compact-a", "lc-rot-compact-a"]}, "distinct task IDs"),
         ({"runs_per_slot_per_task": 0}, "runs_per_slot_per_task"),
@@ -191,6 +194,30 @@ def test_the_rot_cli_prices_the_phase_and_applies_the_preflight_margin(tmp_path:
     assert code == 1 and "the estimate plus 30%, $0.94, exceeds the spend limit $0.50; refusing" in err
     code, _, err = cli("--limit", "2")
     assert code == 1 and "is not the preregistered $0.50" in err
+
+
+def test_the_rot_cli_reads_the_pilot_receipts_files_in_their_listed_order(tmp_path: Path) -> None:
+    """US11: pilot_receipts names the pilot's committed files (measured, then resume), read in order, never a file
+    joined at run time; the estimate is the one the joined receipts give."""
+    pilot = _complete_pilot()
+    first, second = pilot[: len(pilot) // 2], pilot[len(pilot) // 2 :]
+    (tmp_path / "first.jsonl").write_text("".join(json.dumps(r) + "\n" for r in first))
+    (tmp_path / "second.jsonl").write_text("".join(json.dumps(r) + "\n" for r in second))
+    (tmp_path / "joined.jsonl").write_text("".join(json.dumps(r) + "\n" for r in pilot))
+    outputs = []
+    block = tmp_path / "block.md"
+    for files in (["first.jsonl", "second.jsonl"], ["joined.jsonl"]):
+        params = _rot_params("calibration", ["lc-rot-compact-a"], runs_per_slot_per_task=1, pilot_receipts=files)
+        block.write_text(_block(**params))
+        code, out, err = _rot_cli(block, "--repo", str(tmp_path))
+        assert code == 0, err
+        outputs.append(out)
+    assert "priced from first.jsonl, second.jsonl)" in outputs[0] and "priced from joined.jsonl)" in outputs[1]
+    assert outputs[0].split("priced from ")[0] == outputs[1].split("priced from ")[0]
+    params = _rot_params("calibration", ["lc-rot-compact-a"], pilot_receipts=["first.jsonl", "missing.jsonl"])
+    block.write_text(_block(**params))
+    code, _, err = _rot_cli(block, "--repo", str(tmp_path))
+    assert code == 1 and "missing.jsonl" in err
 
 
 def _rot_cli(block: Path, *extra: str) -> tuple[int, str, str]:

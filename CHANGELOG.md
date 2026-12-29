@@ -27,6 +27,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **`run.sh calibrate-rot` and `vm.sh calibrate-rot`** (#170, US11): the context-rot calibration, checked and run as
+  the pilot is, from a committed `phase: calibration` parameter block. `estimate.py --rot` now takes the block's
+  `pilot_receipts` as a list of committed receipts files read in order, so the calibration is priced from the pilot's
+  two files as committed.
 - **2 more `lc-rot-resume` chains** (#170, D6 step 4; the spec's D9 as amended on 2026-12-27). With the pilot's two,
   the descriptive resume check has 4 chains, each built as the pilot's are: a seeded fact, two work steps resumed in
   one session, and a question that needs the fact.

@@ -19,6 +19,10 @@
 #                           pilot/PARAMETERS_COMMIT (at this checkout's HEAD) names, refused unless that commit
 #                           adds only pilot/pilot-parameters.md to the image's commit; asks for the key, workspace
 #                           ID and spend limit
+#   vm.sh calibrate-rot     the paid #170 context-rot calibration: copies the parameter block that
+#                           rot-calibration/PARAMETERS_COMMIT (at this checkout's HEAD) names, refused unless that
+#                           commit adds only rot-calibration/calibration-parameters.md to the image's commit; asks
+#                           for the key, workspace ID and spend limit
 #   vm.sh measure URL       the paid measured run: copies the preregistration that PREREG_COMMIT (at this
 #                           checkout's HEAD) names, refused unless that commit adds only it to the image's
 #                           commit and URL is the #17 comment that names that commit and the file's sha256
@@ -335,8 +339,8 @@ stage_preregistration() {
 }
 
 run_container() {  # $1 = run.sh mode, $2 = extra docker flags; on stdin: key, workspace ID, then for measure,
-                   # calibrate-lc-correct and pilot the spend limit, and for measure the #17 announcement (URL and
-                   # posting time)
+                   # calibrate-lc-correct, pilot and calibrate-rot the spend limit, and for measure the #17
+                   # announcement (URL and posting time)
   local tag
   tag=$(selected_image)
   limactl shell --workdir / "$vm" -- bash -lc "
@@ -607,6 +611,22 @@ case "${1:-}" in
     [ "$answer" = pilot ] || { echo "vm.sh: not started" >&2; exit 1; }
     { read_secrets; read_limit; } | run_container pilot "-v \$HOME/prereg:/prereg:ro"
     ;;
+  calibrate-rot)
+    # The #170 rot calibration runs the block the owner approved, frozen as the pilot's is: the commit
+    # rot-calibration/PARAMETERS_COMMIT names adds only rot-calibration/calibration-parameters.md to the image's
+    # commit, and run.sh calibrate-rot checks it again before the key.
+    stage_preregistration rot-calibration/PARAMETERS_COMMIT rot-calibration/calibration-parameters.md \
+      "the rot calibration"
+    echo "calibration parameters: commit $prereg_commit, sha256 $digest"
+    require_host_block
+    in_vm "rm -rf ~/prereg"
+    limactl copy -r "$staged" "$vm:prereg"
+    in_vm "chmod -R a+rX ~/prereg"
+    echo "This is the paid #170 rot calibration, capped by the workspace's spend limit. Keep the Mac awake."
+    read -r -p "Type 'calibrate-rot' to start: " answer </dev/tty
+    [ "$answer" = calibrate-rot ] || { echo "vm.sh: not started" >&2; exit 1; }
+    { read_secrets; read_limit; } | run_container calibrate-rot "-v \$HOME/prereg:/prereg:ro"
+    ;;
   claude-md-check)
     require_host_block
     echo "This is a paid check: two short sessions of the claude_md arm on the dedicated workspace's key (#168 step 2)."
@@ -725,7 +745,7 @@ print(created + " " + (c.get("updated_at") or created) if named and created else
     echo "VM $vm deleted"
     ;;
   *)
-    sed -n '4,38p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '4,42p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac
