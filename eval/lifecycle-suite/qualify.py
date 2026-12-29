@@ -9,6 +9,9 @@ arm has at least one valid trial. A chain that fails the rule is reported with t
 fact. Calibration qualifies the set; it is not evidence of a gain.
 
     qualify.py --receipts receipts.jsonl --runs R_CAL [--tasks-root DIR] [--out calibrated.json]
+    qualify.py --rot --receipts receipts.jsonl --runs R_CAL [--preregistration BLOCK] [--tasks-root DIR] [--out FILE]
+        the rot groups (memkernel-0-20 FR-006): with ``--preregistration``, exactly the chains the calibration's
+        parameter block names, each under ``--tasks-root``; without it, every rot chain under ``--tasks-root``
 
 Only a complete calibration qualifies: every lc-correct task under ``--tasks-root``, with bare and informed, for
 ``--runs`` runs each, every session recorded once; anything else is refused (exit 2) and nothing is written.
@@ -181,6 +184,24 @@ def render(result: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def block_tasks(block: Path, rot_tasks: dict[str, str], runs: int) -> dict[str, str]:
+    """The chains a rot calibration's parameter block names (estimate.load_rot_parameters), each with its group:
+    refused unless the block is a calibration's, every chain it names is a rot chain under the tasks root, and
+    ``runs`` is the block's runs per slot."""
+    import estimate
+
+    parameters = estimate.load_rot_parameters(block.read_text(encoding="utf-8"))
+    if parameters["phase"] != "calibration":
+        raise ValueError(f"{block} is the {parameters['phase']}'s block, not a calibration's")
+    if int(parameters["runs_per_slot_per_task"]) != runs:
+        raise ValueError(
+            f"--runs {runs} is not the block's runs_per_slot_per_task, {parameters['runs_per_slot_per_task']}"
+        )
+    if missing := [task for task in parameters["tasks"] if task not in rot_tasks]:
+        raise ValueError(f"the block names chains that are not rot chains under the tasks root: {', '.join(missing)}")
+    return {task: rot_tasks[task] for task in parameters["tasks"]}
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("--receipts", type=Path, required=True)
@@ -188,13 +209,26 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--tasks-root", type=Path, default=SUITE_DIR / "tasks")
     parser.add_argument("--out", type=Path)
     parser.add_argument("--rot", action="store_true", help="qualify the rot groups' chains (memkernel-0-20 FR-006)")
+    parser.add_argument(
+        "--preregistration",
+        type=Path,
+        help="with --rot: the calibration's parameter block; qualify exactly the chains it names, at its runs",
+    )
     args = parser.parse_args(argv)
+    if args.preregistration is not None and not args.rot:
+        parser.error("--preregistration is for --rot: the rot calibration's parameter block")
     if args.rot:
         rot_tasks = {}
         for path in sorted(p for p in args.tasks_root.iterdir() if (p / "task.json").is_file()):
             group = json.loads((path / "task.json").read_text(encoding="utf-8"))["group"]
             if group in rot.GROUPS:
                 rot_tasks[path.name] = group
+        if args.preregistration is not None:
+            try:
+                rot_tasks = block_tasks(args.preregistration, rot_tasks, args.runs)
+            except (OSError, ValueError) as exc:
+                print(f"qualify: {exc}", file=sys.stderr)
+                return 2
         try:
             result = qualify_rot(read_receipts(args.receipts), rot_tasks, args.runs)
         except ValueError as exc:

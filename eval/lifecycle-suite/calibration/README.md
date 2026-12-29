@@ -379,8 +379,9 @@ caffeinate -i $V calibrate-rot
 `$V calibrate-rot` refuses as `$V pilot` does, copies the block into the VM and mounts it read-only at
 `/prereg/calibration-parameters.md`. After you type `calibrate-rot`, it asks for the key, the workspace ID and the
 workspace's spend limit. Then fetch the two runs and qualify the chains on their receipts, concatenated in the same
-order: `qualify.py --rot --receipts <the concatenated file> --runs <R_cal> --out qualified.json`. Both receipts files
-are committed with the result.
+order, taking the chains from the block: `qualify.py --rot --receipts <the concatenated file> --runs <R_cal>
+--preregistration eval/lifecycle-suite/rot-calibration/calibration-parameters.md --out qualified.json`. Both receipts
+files are committed with the result.
 
 ### The lc-correct measured run (#168 step 8)
 

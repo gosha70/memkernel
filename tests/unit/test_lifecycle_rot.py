@@ -468,6 +468,77 @@ def test_qualify_rot_refuses_an_incomplete_calibration_and_test_arms(tmp_path: P
         qualify.qualify_rot([{**receipts[0], "test_only": True}, *receipts[1:]], tasks, 1)
 
 
+PRICES = {"input": 2.0, "cache_write": 2.5, "cache_read": 0.1, "output": 10.0}
+
+
+def _calibration_block(path: Path, tasks: list[str], runs: int, phase: str = "calibration") -> Path:
+    fields = {"phase": phase, "model": "m", "claude_code_version": "2.1.288", "tasks": tasks,
+              "runs_per_slot_per_task": runs, "prices_usd_per_mtok": PRICES, "prices_as_of": "2026-12-28",
+              "invalid_allowance": 0.2, "spend_limit_usd": 25, "pilot_receipts": ["pilot.jsonl"]}  # fmt: skip
+    if phase == "pilot":
+        del fields["pilot_receipts"]
+    path.write_text("Parameters:\n\n```json\n" + json.dumps(fields) + "\n```\n", encoding="utf-8")
+    return path
+
+
+def test_qualify_rot_takes_its_chains_from_the_calibrations_block(tmp_path: Path) -> None:
+    """US11: the rot calibration runs only the block's chains, so qualify.py --rot --preregistration qualifies exactly
+    those; without it, every rot chain under --tasks-root is expected and the run is incomplete."""
+    tasks_root = SUITE_DIR / "tasks"
+    chains = {"lc-rot-distractor-webhook-retries": "lc-rot-distractor", "lc-rot-resume-worker-pool": rot.RESUME_GROUP}
+    receipts = []
+    for task, group in chains.items():
+        for slot in rot.allowed_slots("calibration", group):
+            name = rot.slot_name(*slot)
+            outcome = "failed" if name == "memkernel_05:with_effect" and group != rot.RESUME_GROUP else "passed"
+            receipts.append(_receipt(task, name, 0, group=group, phase="calibration", chain_id=f"{task}.{name}.r0",
+                                     outcome=outcome))  # fmt: skip
+    path = tmp_path / "receipts.jsonl"
+    path.write_text("".join(json.dumps(r) + "\n" for r in receipts), encoding="utf-8")
+    block = _calibration_block(tmp_path / "block.md", list(chains), 1)
+    out = tmp_path / "qualified.json"
+    base = ["--rot", "--receipts", str(path), "--runs", "1", "--tasks-root", str(tasks_root)]
+    assert qualify.main([*base, "--preregistration", str(block), "--out", str(out)]) == 0
+    result = json.loads(out.read_text(encoding="utf-8"))
+    assert result["qualified"] == ["lc-rot-distractor-webhook-retries"] and result["eligible"] == [
+        "lc-rot-resume-worker-pool"
+    ]
+    assert qualify.main(base) == 2  # every rot chain under the tasks root, most of them not run
+
+
+@pytest.mark.parametrize(
+    ("tasks", "runs", "phase", "message"),
+    [
+        (
+            ["lc-rot-distractor-webhook-retries"],
+            3,
+            "calibration",
+            "--runs 1 is not the block's runs_per_slot_per_task, 3",
+        ),
+        (["lc-rot-distractor-webhook-retries"], 1, "pilot", "is the pilot's block, not a calibration's"),
+        (
+            ["lc-rot-distractor-nowhere"],
+            1,
+            "calibration",
+            "not rot chains under the tasks root: lc-rot-distractor-nowhere",
+        ),
+    ],
+)
+def test_qualify_rot_refuses_a_block_that_is_not_this_calibrations(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], tasks: list[str], runs: int, phase: str, message: str
+) -> None:
+    receipts = tmp_path / "receipts.jsonl"
+    receipts.write_text("", encoding="utf-8")
+    block = _calibration_block(tmp_path / "block.md", tasks, runs, phase)
+    argv = ["--rot", "--receipts", str(receipts), "--runs", "1", "--preregistration", str(block)]
+    assert qualify.main(argv) == 2 and message in capsys.readouterr().err
+
+
+def test_qualify_takes_a_block_only_for_the_rot_groups(tmp_path: Path) -> None:
+    with pytest.raises(SystemExit):
+        qualify.main(["--receipts", str(tmp_path / "r.jsonl"), "--runs", "1", "--preregistration", str(tmp_path)])
+
+
 def test_a_report_refuses_rot_receipts_without_a_complete_schedule() -> None:
     receipt = {**_receipt("t", "bare:with_effect", 0), "group": "lc-rot-compact", "phase": "measured"}
     assert report.rot_completeness([receipt], {}) == ["the params need rot_schedule with tasks and runs"]
