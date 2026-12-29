@@ -182,7 +182,8 @@ def test_schema_versions_2_and_3_are_frozen(name: str, digest: str) -> None:
 
 def test_every_committed_receipts_file_is_accepted_at_its_own_version() -> None:
     files = sorted(p for p in SUITE_DIR.rglob("receipts*.jsonl") if "fixtures" not in p.parts)
-    assert len(files) == 8  # the 0.5 calibration and measured run, lc-correct's two, and the #170 pilot's four
+    # the 0.5 calibration and measured run, lc-correct's two, the #170 pilot's four and its calibration's two
+    assert len(files) == 10
     versions = set()
     for path in files:
         for receipt in records.read_receipts(path):

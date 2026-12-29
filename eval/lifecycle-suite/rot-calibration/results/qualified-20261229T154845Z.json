@@ -1,0 +1,471 @@
+{
+  "chains": [
+    {
+      "group": "lc-rot-distractor",
+      "ok": false,
+      "reason": "memkernel_05 with the effect failed only 1 of 3",
+      "slots": {
+        "informed_rot:with_effect": {
+          "passed": 3
+        },
+        "memkernel_05:effect_removed": {
+          "passed": 3
+        },
+        "memkernel_05:with_effect": {
+          "failed": 1,
+          "passed": 2
+        }
+      },
+      "task_id": "lc-rot-distractor-backup-retention"
+    },
+    {
+      "group": "lc-rot-distractor",
+      "ok": true,
+      "reason": "qualified",
+      "slots": {
+        "informed_rot:with_effect": {
+          "passed": 3
+        },
+        "memkernel_05:effect_removed": {
+          "passed": 3
+        },
+        "memkernel_05:with_effect": {
+          "failed": 3
+        }
+      },
+      "task_id": "lc-rot-distractor-burst-limit"
+    },
+    {
+      "group": "lc-rot-distractor",
+      "ok": true,
+      "reason": "qualified",
+      "slots": {
+        "informed_rot:with_effect": {
+          "passed": 3
+        },
+        "memkernel_05:effect_removed": {
+          "passed": 3
+        },
+        "memkernel_05:with_effect": {
+          "failed": 3
+        }
+      },
+      "task_id": "lc-rot-distractor-deploy-freeze"
+    },
+    {
+      "group": "lc-rot-distractor",
+      "ok": false,
+      "reason": "memkernel_05 with the effect failed only 1 of 3",
+      "slots": {
+        "informed_rot:with_effect": {
+          "passed": 3
+        },
+        "memkernel_05:effect_removed": {
+          "passed": 3
+        },
+        "memkernel_05:with_effect": {
+          "failed": 1,
+          "passed": 2
+        }
+      },
+      "task_id": "lc-rot-distractor-invite-expiry"
+    },
+    {
+      "group": "lc-rot-distractor",
+      "ok": true,
+      "reason": "qualified",
+      "slots": {
+        "informed_rot:with_effect": {
+          "passed": 3
+        },
+        "memkernel_05:effect_removed": {
+          "passed": 3
+        },
+        "memkernel_05:with_effect": {
+          "failed": 2,
+          "passed": 1
+        }
+      },
+      "task_id": "lc-rot-distractor-job-queue"
+    },
+    {
+      "group": "lc-rot-distractor",
+      "ok": true,
+      "reason": "qualified",
+      "slots": {
+        "informed_rot:with_effect": {
+          "passed": 3
+        },
+        "memkernel_05:effect_removed": {
+          "passed": 3
+        },
+        "memkernel_05:with_effect": {
+          "failed": 3
+        }
+      },
+      "task_id": "lc-rot-distractor-link-expiry"
+    },
+    {
+      "group": "lc-rot-distractor",
+      "ok": true,
+      "reason": "qualified",
+      "slots": {
+        "informed_rot:with_effect": {
+          "passed": 3
+        },
+        "memkernel_05:effect_removed": {
+          "passed": 3
+        },
+        "memkernel_05:with_effect": {
+          "failed": 3
+        }
+      },
+      "task_id": "lc-rot-distractor-lockout-period"
+    },
+    {
+      "group": "lc-rot-distractor",
+      "ok": false,
+      "reason": "memkernel_05 with the effect failed only 0 of 3",
+      "slots": {
+        "informed_rot:with_effect": {
+          "passed": 3
+        },
+        "memkernel_05:effect_removed": {
+          "passed": 3
+        },
+        "memkernel_05:with_effect": {
+          "passed": 3
+        }
+      },
+      "task_id": "lc-rot-distractor-meal-cap"
+    },
+    {
+      "group": "lc-rot-distractor",
+      "ok": false,
+      "reason": "memkernel_05 with the effect failed only 0 of 3",
+      "slots": {
+        "informed_rot:with_effect": {
+          "passed": 3
+        },
+        "memkernel_05:effect_removed": {
+          "passed": 3
+        },
+        "memkernel_05:with_effect": {
+          "passed": 3
+        }
+      },
+      "task_id": "lc-rot-distractor-page-cache"
+    },
+    {
+      "group": "lc-rot-distractor",
+      "ok": false,
+      "reason": "memkernel_05 with the effect failed only 1 of 3",
+      "slots": {
+        "informed_rot:with_effect": {
+          "passed": 3
+        },
+        "memkernel_05:effect_removed": {
+          "passed": 3
+        },
+        "memkernel_05:with_effect": {
+          "failed": 1,
+          "passed": 2
+        }
+      },
+      "task_id": "lc-rot-distractor-password-history"
+    },
+    {
+      "group": "lc-rot-distractor",
+      "ok": true,
+      "reason": "qualified",
+      "slots": {
+        "informed_rot:with_effect": {
+          "passed": 3
+        },
+        "memkernel_05:effect_removed": {
+          "passed": 3
+        },
+        "memkernel_05:with_effect": {
+          "failed": 2,
+          "passed": 1
+        }
+      },
+      "task_id": "lc-rot-distractor-refund-limit"
+    },
+    {
+      "group": "lc-rot-distractor",
+      "ok": false,
+      "reason": "memkernel_05 with the effect failed only 0 of 3",
+      "slots": {
+        "informed_rot:with_effect": {
+          "passed": 3
+        },
+        "memkernel_05:effect_removed": {
+          "passed": 3
+        },
+        "memkernel_05:with_effect": {
+          "passed": 3
+        }
+      },
+      "task_id": "lc-rot-distractor-release-train"
+    },
+    {
+      "group": "lc-rot-distractor",
+      "ok": false,
+      "reason": "memkernel_05 with the effect failed only 1 of 3",
+      "slots": {
+        "informed_rot:with_effect": {
+          "passed": 3
+        },
+        "memkernel_05:effect_removed": {
+          "passed": 3
+        },
+        "memkernel_05:with_effect": {
+          "failed": 1,
+          "passed": 2
+        }
+      },
+      "task_id": "lc-rot-distractor-seat-price"
+    },
+    {
+      "group": "lc-rot-distractor",
+      "ok": false,
+      "reason": "memkernel_05 with the effect failed only 1 of 3",
+      "slots": {
+        "informed_rot:with_effect": {
+          "passed": 3
+        },
+        "memkernel_05:effect_removed": {
+          "passed": 3
+        },
+        "memkernel_05:with_effect": {
+          "failed": 1,
+          "passed": 2
+        }
+      },
+      "task_id": "lc-rot-distractor-settlement-batch"
+    },
+    {
+      "group": "lc-rot-distractor",
+      "ok": true,
+      "reason": "qualified",
+      "slots": {
+        "informed_rot:with_effect": {
+          "passed": 3
+        },
+        "memkernel_05:effect_removed": {
+          "passed": 3
+        },
+        "memkernel_05:with_effect": {
+          "failed": 3
+        }
+      },
+      "task_id": "lc-rot-distractor-tarball-signing"
+    },
+    {
+      "group": "lc-rot-distractor",
+      "ok": false,
+      "reason": "memkernel_05 with the effect failed only 1 of 3",
+      "slots": {
+        "informed_rot:with_effect": {
+          "passed": 3
+        },
+        "memkernel_05:effect_removed": {
+          "passed": 3
+        },
+        "memkernel_05:with_effect": {
+          "failed": 1,
+          "passed": 2
+        }
+      },
+      "task_id": "lc-rot-distractor-token-lifetime"
+    },
+    {
+      "group": "lc-rot-distractor",
+      "ok": true,
+      "reason": "qualified",
+      "slots": {
+        "informed_rot:with_effect": {
+          "passed": 3
+        },
+        "memkernel_05:effect_removed": {
+          "passed": 3
+        },
+        "memkernel_05:with_effect": {
+          "failed": 2,
+          "passed": 1
+        }
+      },
+      "task_id": "lc-rot-distractor-upload-batch"
+    },
+    {
+      "group": "lc-rot-distractor",
+      "ok": false,
+      "reason": "memkernel_05 with the effect failed only 0 of 3",
+      "slots": {
+        "informed_rot:with_effect": {
+          "passed": 3
+        },
+        "memkernel_05:effect_removed": {
+          "passed": 3
+        },
+        "memkernel_05:with_effect": {
+          "passed": 3
+        }
+      },
+      "task_id": "lc-rot-distractor-usage-cutoff"
+    },
+    {
+      "group": "lc-rot-distractor",
+      "ok": true,
+      "reason": "qualified",
+      "slots": {
+        "informed_rot:with_effect": {
+          "passed": 3
+        },
+        "memkernel_05:effect_removed": {
+          "passed": 3
+        },
+        "memkernel_05:with_effect": {
+          "failed": 3
+        }
+      },
+      "task_id": "lc-rot-distractor-warm-agents"
+    },
+    {
+      "group": "lc-rot-distractor",
+      "ok": true,
+      "reason": "qualified",
+      "slots": {
+        "informed_rot:with_effect": {
+          "passed": 3
+        },
+        "memkernel_05:effect_removed": {
+          "passed": 3
+        },
+        "memkernel_05:with_effect": {
+          "failed": 2,
+          "passed": 1
+        }
+      },
+      "task_id": "lc-rot-distractor-webhook-retries"
+    },
+    {
+      "group": "lc-rot-resume",
+      "ok": true,
+      "reason": "eligible",
+      "slots": {
+        "informed_rot:with_effect": {
+          "passed": 3
+        },
+        "memkernel_05:with_effect": {
+          "passed": 3
+        }
+      },
+      "task_id": "lc-rot-resume-cert-rotation"
+    },
+    {
+      "group": "lc-rot-resume",
+      "ok": true,
+      "reason": "eligible",
+      "slots": {
+        "informed_rot:with_effect": {
+          "passed": 3
+        },
+        "memkernel_05:with_effect": {
+          "passed": 3
+        }
+      },
+      "task_id": "lc-rot-resume-log-retention"
+    },
+    {
+      "group": "lc-rot-resume",
+      "ok": true,
+      "reason": "eligible",
+      "slots": {
+        "informed_rot:with_effect": {
+          "passed": 3
+        },
+        "memkernel_05:with_effect": {
+          "passed": 3
+        }
+      },
+      "task_id": "lc-rot-resume-staging-reset"
+    },
+    {
+      "group": "lc-rot-resume",
+      "ok": true,
+      "reason": "eligible",
+      "slots": {
+        "informed_rot:with_effect": {
+          "passed": 3
+        },
+        "memkernel_05:with_effect": {
+          "passed": 3
+        }
+      },
+      "task_id": "lc-rot-resume-worker-pool"
+    }
+  ],
+  "dropped": [
+    {
+      "reason": "memkernel_05 with the effect failed only 1 of 3",
+      "task_id": "lc-rot-distractor-backup-retention"
+    },
+    {
+      "reason": "memkernel_05 with the effect failed only 1 of 3",
+      "task_id": "lc-rot-distractor-invite-expiry"
+    },
+    {
+      "reason": "memkernel_05 with the effect failed only 0 of 3",
+      "task_id": "lc-rot-distractor-meal-cap"
+    },
+    {
+      "reason": "memkernel_05 with the effect failed only 0 of 3",
+      "task_id": "lc-rot-distractor-page-cache"
+    },
+    {
+      "reason": "memkernel_05 with the effect failed only 1 of 3",
+      "task_id": "lc-rot-distractor-password-history"
+    },
+    {
+      "reason": "memkernel_05 with the effect failed only 0 of 3",
+      "task_id": "lc-rot-distractor-release-train"
+    },
+    {
+      "reason": "memkernel_05 with the effect failed only 1 of 3",
+      "task_id": "lc-rot-distractor-seat-price"
+    },
+    {
+      "reason": "memkernel_05 with the effect failed only 1 of 3",
+      "task_id": "lc-rot-distractor-settlement-batch"
+    },
+    {
+      "reason": "memkernel_05 with the effect failed only 1 of 3",
+      "task_id": "lc-rot-distractor-token-lifetime"
+    },
+    {
+      "reason": "memkernel_05 with the effect failed only 0 of 3",
+      "task_id": "lc-rot-distractor-usage-cutoff"
+    }
+  ],
+  "eligible": [
+    "lc-rot-resume-cert-rotation",
+    "lc-rot-resume-log-retention",
+    "lc-rot-resume-staging-reset",
+    "lc-rot-resume-worker-pool"
+  ],
+  "qualified": [
+    "lc-rot-distractor-burst-limit",
+    "lc-rot-distractor-deploy-freeze",
+    "lc-rot-distractor-job-queue",
+    "lc-rot-distractor-link-expiry",
+    "lc-rot-distractor-lockout-period",
+    "lc-rot-distractor-refund-limit",
+    "lc-rot-distractor-tarball-signing",
+    "lc-rot-distractor-upload-batch",
+    "lc-rot-distractor-warm-agents",
+    "lc-rot-distractor-webhook-retries"
+  ],
+  "receipts_sha256": "741a3fa9bb0b0210bec1d63f3fc8df2a5be6357386a199339c4b416033b5f207"
+}

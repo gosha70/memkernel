@@ -220,8 +220,9 @@ not tuned; the unmeasured groups' pilot chains stay.
 - [x] `vm.sh calibrate-rot`: the block from the commit `eval/lifecycle-suite/rot-calibration/PARAMETERS_COMMIT` names,
   refused unless that commit adds only `rot-calibration/calibration-parameters.md` to the image's commit
 - [x] Tests for both modes' refusals, as for `pilot`
-- [ ] Then, each with its own go: the calibration image with the 0.5 runtime only (P3's departure), the block and its
-  marker, and the paid calibration
+- [x] Then, each with its own go: the calibration image with the 0.5 runtime only (P3's departure), the block and its
+  marker, and the paid calibration (`rot-calibration/results/RECORD-2026-12-29.md`: 10 distractor chains qualified,
+  4 resume chains eligible)
 
 ## Pilot gates (owner)
 - [ ] O3: the price vector for `claude-sonnet-5-5` with its date, the allowance and the spend limit; then the
