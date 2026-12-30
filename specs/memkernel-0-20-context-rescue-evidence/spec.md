@@ -338,7 +338,10 @@ qualification gave:
 
 In compact and dilution, 0.5's injected block was wrong in every session and the agent's own `recall` corrected it in
 7 of 8: that is the pilot's result for these effects with this agent. The decisions are recorded in FR-003, D5, D9 and
-the Analysis. The next step is writing the distractor and resume chains (D6 step 4), with the owner's go.
+the Analysis. D6 step 4 followed: 18 more distractor chains, for 20 (#222), and 2 more resume
+chains, for 4 (#223). The calibration (D6 step 5) ran on 2026-12-29 (`eval/lifecycle-suite/rot-calibration/results/RECORD-2026-12-29.md`, #226): 10 distractor
+chains qualified, D5's minimum, and all 4 resume chains are eligible. The measured run waits for 0.10.0 on PyPI
+(Order).
 
 ## Success Criteria
 
