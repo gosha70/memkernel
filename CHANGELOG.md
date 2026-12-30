@@ -248,6 +248,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **The context-rot report lists each invalid trial with its reason** (#170; specs/memkernel-0-20-context-rescue-evidence
+  US3). The group tables gave only an `Invalid` count per slot. A new "Invalid trials" section lists each invalid
+  receipt with its group, slot, chain, run, session, stage and reason, so a seeding that failed or did not match is
+  shown as well as a session that failed. A test now interrupts a run right after a chain's seeding and shows that
+  the trial is left without a receipt, which completeness refuses.
+
 - **The calibration image's 0.5 runtime is in a neutral folder** (#170; specs/memkernel-0-20-context-rescue-evidence
   plan.md §1). It was in `/opt/mk05`, which the sessions' settings name in each hook command: the agent saw it in 10
   of the pilot's sessions, through `/compact`'s printout of the hook commands and through its own `find`. It is now

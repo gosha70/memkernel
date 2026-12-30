@@ -725,6 +725,7 @@ def rot_sections(
         *_rot_primary(rot_receipts, params, treatment),
         *_rot_group_tables(rot_receipts),
         *_rot_exclusions(rot_receipts),
+        *_rot_invalid(rot_receipts),
         *_rot_hooks(rot_receipts, hook_tokens or {}),
         *_rot_repetition(rot_receipts),
         "## Disclosures",
@@ -830,6 +831,24 @@ def _rot_exclusions(receipts: list[dict[str, Any]]) -> list[str]:
     lines += ["| Group | Slot | Chain | Run | Reason |", "|---|---|---|---|---|"]
     for (group, slot, task, run), reasons in sorted(found.items()):
         lines.append(f"| {group} | {slot} | {task} | {run} | {'; '.join(sorted(reasons))} |")
+    return [*lines, ""]
+
+
+def _rot_invalid(receipts: list[dict[str, Any]]) -> list[str]:
+    """Every invalid trial, each of its invalid receipts with the session, the stage and the reason (US3): a seeding
+    that failed or did not match (``stage`` ``seed``, position 0, before any session) as much as a session that
+    failed; an invalid trial is not scored, and the group tables count it."""
+    lines = ["## Invalid trials", ""]
+    invalid = [r for r in receipts if not r["valid"]]
+    if not invalid:
+        return [*lines, "None.", ""]
+    lines += ["| Group | Slot | Chain | Run | Session | Stage | Reason |", "|---|---|---|---|---|---|---|"]
+    for r in sorted(invalid, key=lambda r: (r["group"], str(r["slot"]), r["task_id"], int(r["run_index"]),
+                                             int(r["position"]))):  # fmt: skip
+        lines.append(
+            f"| {r['group']} | {r['slot']} | {r['task_id']} | {r['run_index']} | {r['position']} "
+            f"| {r.get('stage') or '-'} | {r.get('invalid_reason') or 'not given'} |"
+        )
     return [*lines, ""]
 
 
