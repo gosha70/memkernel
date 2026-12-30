@@ -12,9 +12,15 @@ Merged in #202; ticked on 2026-12-29 against the code on `main` at `121bad2`.
   runtime's; the existing flags become the `current` runtime, and every existing arm's `arm_config_sha256` is
   unchanged (test)
   Open: the image installs the 0.5 runtime at `/opt/mk05` (`calibration/Dockerfile`, `run.sh`), not a neutral name, so
-  the pilot's and the calibration's `mcp.json` and settings name it. In their streams `mk05` appears only in the
-  SessionStart hooks' stderr (exit 0, which Claude Code does not add to the context); a neutral name is needed before
-  the measured image, whose two runtimes would otherwise be named by version.
+  the pilot's and the calibration's `mcp.json` and settings name it. The agent saw `/opt/mk05` in 10 pilot sessions:
+  in the 8 `memkernel_05:with_effect` sessions of the two `lc-rot-compact` chains, in both pilot runs, `/compact`'s
+  printout lists the hook commands; and in 2 `lc-rot-repetition-flag-cleanup` sessions (`informed_rot` in the first
+  run, `memkernel_05` in the second), a `find` the agent ran returned paths under `/opt/mk05/venv/`. In the
+  calibration's 204 streams it appears only in the SessionStart hooks' stderr (exit 0, not added to the context). This
+  leaves the calibration untouched and no measured group: distractor and resume run no compaction. The measured
+  image's neutral names must hold against the agent's own filesystem search and against `/compact`'s printout of the
+  hook commands. The blinding tests behind the US2 and US3 ticks check the tests' temporary paths only, so they
+  cannot catch the image's; the measured image needs a check of its own before its run.
 - [x] Arm config `runtime` and `env`: only `MEMKERNEL_RECALL_LOG` and `MEMKERNEL_CAPTURE`, `"0"` or `"1"`; every
   reserved key (project id, storage, wiki paths and mode, run, agent and task ids, `HOME`, `CLAUDE_CONFIG_DIR`,
   `HF_HOME`, `HF_HUB_OFFLINE`) and any other key refused at load (tests); `_write_wiring`, `_session_env`, hooks and

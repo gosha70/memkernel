@@ -23,7 +23,7 @@ origin:
 
 # Plan: the no-spend harness build for #170 (D6 step 2)
 
-Status: **draft, 2026-12-20, seventh revision; brought in line with tasks.md on 2026-12-22.** Built in #202, #203, #204 and #206 (US1–US4). The spec is `spec.md`
+Status: **draft, 2026-12-20, seventh revision; brought in line with tasks.md on 2026-12-22.** Built in #202, #203, #204 and #206 (US1–US4); the neutral runtime folder is still open (tasks.md, US1). The spec is `spec.md`
 (its decisions D1–D10 are recorded there, with D10's amendment (d) in PR #199). The owner decided P1–P5 and approved
 G1's pricing method on 2026-12-20 (below); G1 approves the method only, not prices, an allowance, a limit or any paid
 run. This plan covers D6 step 2 only: the harness changes, tested with the stub agent and
