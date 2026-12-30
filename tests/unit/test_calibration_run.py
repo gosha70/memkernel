@@ -550,7 +550,7 @@ def test_an_lc_correct_measured_run_is_priced_and_run_as_preregistered(tmp_path:
 PILOT_TASKS = sorted(p.name for p in (SUITE_DIR / "tasks").iterdir() if p.name.startswith("lc-rot-"))
 PILOT_PRICES = {"input": 2.0, "cache_write": 2.5, "cache_read": 0.1, "output": 10.0}  # 0.5's, as a stand-in
 PROXY_RECEIPTS = "eval/lifecycle-suite/results/measured-20261027T002737Z/receipts.jsonl"  # estimate's pilot proxy
-MK05_ROOT = "/opt/mk05"
+MK05_ROOT = "/opt/rt-a"
 
 
 def _pilot_setup(tmp_path: Path, *, limit: float = 100, **changes: Any) -> dict[str, str]:

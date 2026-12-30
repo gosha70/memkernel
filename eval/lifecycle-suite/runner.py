@@ -40,6 +40,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import blinding
 import corrections
 import repetition
 import rot
@@ -2124,11 +2125,12 @@ def mk05_demo(cfg: RunConfig, root: Path) -> tuple[list[str], list[str]]:
     ``root`` as install_runtime_mk05.sh lays it out: its pin check; its real hooks fired by the stub agent, which runs
     as ``cfg``'s agent user, in one chain, each exiting 0; and two seeded pilot chains run through the runner on it
     with the stub agent, in the runner's own chain folders (0o700), so the seeding and the exclusion probe run as the
-    grader as in a paid run, each chain valid. Returns the evidence lines and the failures; a failed pin check stops
-    the rest."""
+    grader as in a paid run, each chain valid. The first chain's session is checked for blinding (blinding.leaks): its
+    settings name the hooks with ``root``'s paths, and ``/compact`` prints them, so a runtime folder named for its
+    version or arm fails the demo. Returns the evidence lines and the failures; a failed pin check stops the rest."""
     arm = load_arm(rot.BASELINE)
     runtime = Runtime(name=str(arm.runtime), python=str(root / "venv" / "bin" / "python"), hooks_dir=root / "hooks")
-    cfg = replace(cfg, run_id="demo-mk05", runtimes={runtime.name: runtime})
+    cfg = replace(cfg, run_id="demo-rt", runtimes={runtime.name: runtime})
     try:
         check_runtime_pin(arm, runtime)
     except SystemExit as exc:
@@ -2144,8 +2146,13 @@ def mk05_demo(cfg: RunConfig, root: Path) -> tuple[list[str], list[str]]:
         failures.append(f"the 0.5 hooks {missing} never ran")
     agent = cfg.agent_uid if cfg.agent_uid is not None else os.geteuid()
     lines.append(f"evidence: the 0.5 hooks {events} ran in the agent's sessions (uid {agent}), each exiting 0")
+    session = path.parent / f"{MK05_DEMO_TASK}.{arm.name}.r0" / "s0"  # the chain folder run_chain names
+    if found := blinding.leaks(session, blinding.forbidden(MK05_DEMO_TASK, arm.name)):
+        failures += [f"blinding: {where}" for where in found]
+    else:
+        lines.append(f"evidence: nothing the 0.5 arm's agent could read names its arm or a runtime version ({root})")
     seeded_cfg = replace(
-        cfg, run_id="demo-mk05-seeded", tasks_root=SUITE_DIR / "tasks", oracles_root=SUITE_DIR / "oracles"
+        cfg, run_id="demo-rt-seeded", tasks_root=SUITE_DIR / "tasks", oracles_root=SUITE_DIR / "oracles"
     )
     uids: list[Any] = []
 

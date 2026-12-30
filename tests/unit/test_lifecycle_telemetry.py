@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
 import re
 import subprocess
 import sys
@@ -369,3 +370,56 @@ def test_the_run_id_is_opaque_its_mapping_is_the_chains_and_nothing_the_agent_re
         assert server["env"]["MEMKERNEL_RUN_ID"] == entry["run_id"]
         assert (session / runner.STREAM_FILE).is_file() and (session / runner.LEDGER_FILE).is_file()
         blinding.assert_blind(session, blinding.forbidden("demo-retain", STANDIN), seen)
+
+
+@pytest.mark.parametrize(
+    ("root", "blind"),
+    [("/opt/mk05", False), ("/opt/rt-a", True), ("/opt/memkernel_05-runtime", False), ("/opt/rt-0.10.0", False)],
+)
+def test_the_blinding_check_catches_a_runtime_folder_named_for_its_version_or_arm(
+    tmp_path: Path, root: str, blind: bool
+) -> None:
+    """plan.md §1 (the #170 pilot's /opt/mk05): the settings name each hook with its runtime's paths and /compact
+    prints them, so a runtime folder named for its version or arm is a leak; run.sh demo runs this check on the image's
+    wiring (runner.mk05_demo)."""
+    check = load("blinding")
+    hook = f"{root}/venv/bin/python -I {root}/hooks/pre-compact.py"
+    settings = {"hooks": {"PreCompact": [{"hooks": [{"type": "command", "command": hook}]}]}}
+    (tmp_path / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
+    found = check.leaks(tmp_path, check.forbidden("demo-compact", "memkernel_05"))
+    assert (found == []) is blind, found
+    assert all(where.split(" in ")[1].startswith("settings.json") for where in found)
+
+
+def test_the_blinding_words_include_every_pinned_arms_version_and_commits(tmp_path: Path) -> None:
+    """An arm added later (memkernel_fixed, with 0.10.0's wheel and the v0.10.0 hooks) is covered from its pin."""
+    check = load("blinding")
+    words = check.forbidden("demo-compact", "memkernel_05")
+    assert {"0.5.0rc1", "641a508a2289b2d20775e6d149a0bb47678d1621", "641a508"} <= set(words)
+    arm = tmp_path / "memkernel_later"
+    arm.mkdir()
+    pin = {"version": "9.9.9", "source": {"kind": "wheel"}, "hooks": {"ref": "abcdef1234567890"}}
+    (arm / "config.frozen.json").write_text(json.dumps({"pin": pin}), encoding="utf-8")
+    assert check.pin_words(tmp_path) == ["9.9.9", "abcdef1234567890", "abcdef1"]
+    assert {"9.9.9", "abcdef1"} <= set(check.forbidden("t", "a", tmp_path))
+    with pytest.raises(ValueError, match="no pinned arm"):
+        check.forbidden("t", "a", tmp_path / "empty")
+
+
+def test_the_blinding_check_reports_a_session_with_no_wiring(tmp_path: Path) -> None:
+    check = load("blinding")
+    assert check.leaks(tmp_path, ["anything"]) == [f"{tmp_path}: no mcp.json or settings.json, so no wiring to check"]
+
+
+def test_the_blinding_check_reads_a_links_target_and_reports_an_unreadable_file(tmp_path: Path) -> None:
+    check = load("blinding")
+    (tmp_path / "mcp.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "runtime").symlink_to("/opt/mk05/venv")  # dangling here: only its target text is read
+    found = check.leaks(tmp_path, check.forbidden("demo-compact", "memkernel_05"))
+    assert len(found) == 1 and found[0].startswith("'mk05' in runtime: …/opt/mk05/venv…"), found
+    (tmp_path / "runtime").unlink()
+    if os.geteuid() != 0:  # root reads a file whatever its mode
+        locked = tmp_path / "locked.txt"
+        locked.write_text("x", encoding="utf-8")
+        locked.chmod(0)
+        assert check.leaks(tmp_path, ["anything"]) == ["locked.txt: not read (Permission denied)"]
