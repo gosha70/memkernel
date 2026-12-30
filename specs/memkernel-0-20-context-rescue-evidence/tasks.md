@@ -140,12 +140,14 @@ Merged in #204; ticked on 2026-12-29 against the code on `main` at `121bad2`.
   immutable: records' key, type, importance, tags, content sha256; pages' source key and intended decision-text
   sha256) and the realized manifest (after seeding: returned `ref_id`s, pages' paths and final file sha256); `probe`
   checked against both before session 0; receipt `seed_intention_sha256` and `seed_realized_sha256`
-- [ ] Pre-session failure receipt (`position` 0, `stage` `seed`, `valid` false, `invalid_reason` `seed_failed` or
+- [x] Pre-session failure receipt (`position` 0, `stage` `seed`, `valid` false, `invalid_reason` `seed_failed` or
   `seed_mismatch`, the manifests' hashes so far), written before any cleanup; completeness counts it, qualification
   counts it as an invalid trial of its slot, the report lists it with its reason (tests: a seed timeout, a mismatch,
   and an interruption after seeding, which leaves the phase refused by completeness)
-  Open: the report gives only an `Invalid` count per slot (`report.py`'s `_rot_group_tables`), not each invalid
-  trial with its reason; the interruption is tested through `rot.completeness`, not by interrupting a run.
+  Done 2026-12-30: the report's "Invalid trials" section lists each invalid receipt with its group, slot, chain, run,
+  session, stage and reason (`report.py`'s `_rot_invalid`); a run interrupted right after a chain's seeding leaves
+  that trial without a receipt, and completeness refuses it
+  (`test_a_run_interrupted_after_a_chains_seeding_leaves_that_trial_missing_and_completeness_refuses`).
 - [x] `claude_md` gets the records as `CLAUDE.md` lines; `bare` and `informed_rot` get none
 - [x] After each memkernel-arm session the runner calls `probe` and records `exclusion` (`non_checkpoint_fact`;
   `seed_record_gone`: superseded, withdrawn or missing); a probe that cannot run makes the session invalid

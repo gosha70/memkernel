@@ -322,6 +322,42 @@ def test_a_seed_mismatch_leaves_one_pre_session_failure_receipt(
     assert rot.completeness(receipts, [("lc-rot-distractor-fixture", f"{STANDIN}:with_effect")], 1) == []
 
 
+def test_a_run_interrupted_after_a_chains_seeding_leaves_that_trial_missing_and_completeness_refuses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """US3: an interruption after seeding. The run stops right after the second chain's seeding (Ctrl-C, a killed
+    container); the first chain's receipts are on disk, the second chain wrote none, and completeness refuses the
+    phase, so neither qualify.py nor report.py reads it as a run with fewer trials."""
+    seeded: list[str] = []
+
+    def seed_then_interrupt(task: Any, arm: Any, home: Any, chain_dir: Path, *rest: Any) -> str:
+        (chain_dir / runner.SEED_REALIZED_FILE).write_text(json.dumps({"records": {"rule": "ref-1"}}))
+        seeded.append(str(task.variant))
+        if task.variant == "effect_removed":
+            raise KeyboardInterrupt  # after the chain's seeding, before its session 0
+        return "realized"
+
+    def not_excluded(*args: Any) -> dict[str, Any]:
+        return {"excluded": False, "reason": None}
+
+    # Seeding and the exclusion probe are the seeding tests' part; here only the interruption is under test.
+    monkeypatch.setattr(runner, "seed_chain", seed_then_interrupt)
+    monkeypatch.setattr(runner, "_probe_exclusion", not_excluded)
+    monkeypatch.setattr(runner, "_inside_checkout", lambda path: False)
+    (tmp_path / "runs").mkdir()
+    task, slots = "lc-rot-distractor-fixture", [(STANDIN, "with_effect"), (STANDIN, "effect_removed")]
+    schedule = {rot.MEASURED_KIND: slots, rot.RESUME_KIND: slots}
+    with pytest.raises(KeyboardInterrupt):
+        runner.run(_cfg(tmp_path), [task], [], 1, arms_dir=STANDIN_ARMS, slots=slots, test_schedule=schedule)
+    assert seeded == ["with_effect", "effect_removed"]
+    path = tmp_path / "runs" / "demo" / "receipts.jsonl"
+    receipts = [json.loads(line) for line in path.read_text().splitlines()]
+    assert receipts and {r["slot"] for r in receipts} == {f"{STANDIN}:with_effect"}
+    assert all(records.validate_receipt(r) == [] for r in receipts)
+    scheduled = [(task, f"{STANDIN}:{variant}") for _arm, variant in slots]
+    assert rot.completeness(receipts, scheduled, 1) == [f"{task} {STANDIN}:effect_removed r0: missing"]
+
+
 def test_a_seed_helper_that_hangs_is_killed_at_the_timeout_and_fails_the_seeding(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
