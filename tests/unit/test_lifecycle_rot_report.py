@@ -321,18 +321,49 @@ def test_the_group_tables_and_the_exclusions_list_each_slots_trials() -> None:
     receipts = [
         *_verdict_receipts(),
         _r("lc-rot-distractor-0", f"{BASE}:{WE}", outcome="failed"),
-        _r("lc-rot-distractor-0", f"{BASE}:{WE}", run=1, valid=False, outcome=None, invalid_reason="seed_failed"),
+        _r(
+            "lc-rot-distractor-0",
+            f"{BASE}:{WE}",
+            run=1,
+            valid=False,
+            outcome=None,
+            invalid_reason="seed_failed",
+            stage="seed",
+        ),
+        _r(
+            "lc-rot-distractor-0",
+            f"{BASE}:{WE}",
+            run=2,
+            valid=False,
+            outcome=None,
+            invalid_reason="exclusion_probe_failed",
+        ),
     ]
     lines = report.rot_sections(receipts, _report_params())
     at = lines.index("## lc-rot-compact")
     assert lines[at + 4 : at + 6] == [
         "| memkernel_05:with_effect | 10 | 2 | 8 | 0 | 0 |", "| memkernel_fixed:with_effect | 10 | 9 | 0 | 1 | 0 |",
     ]  # fmt: skip
-    assert "| memkernel_05:with_effect | 2 | 0 | 1 | 0 | 1 |" in lines
+    assert "| memkernel_05:with_effect | 3 | 0 | 1 | 0 | 2 |" in lines
     assert lines[lines.index("## lc-rot-dilution") + 2] == "Not run."
     assert "| lc-rot-compact | memkernel_fixed:with_effect | lc-rot-compact-9 | 0 | seed_record_gone: superseded |" in (
         lines
     )
+    invalid = lines[lines.index("## Invalid trials") :]
+    assert invalid[2:5] == [
+        "| Group | Slot | Chain | Run | Session | Stage | Reason |", "|---|---|---|---|---|---|---|",
+        "| lc-rot-distractor | memkernel_05:with_effect | lc-rot-distractor-0 | 1 | 0 | seed | seed_failed |",
+    ]  # fmt: skip
+    assert invalid[5:7] == [
+        "| lc-rot-distractor | memkernel_05:with_effect | lc-rot-distractor-0 | 2 | 0 | evaluation "
+        "| exclusion_probe_failed |", "",
+    ]  # fmt: skip
+    clean = report.rot_sections(_verdict_receipts(), _report_params())
+    assert clean[clean.index("## Invalid trials") : clean.index("## Invalid trials") + 3] == [
+        "## Invalid trials",
+        "",
+        "None.",
+    ]
     assert any(line.startswith("- **Selection (FR-006).**") for line in lines)
     selection = next(line for line in lines if line.startswith("- **Selection (FR-006).**"))  # plan-pilot.md PR A
     assert "its calibration results were seen before the measured preregistration, by design" in selection
