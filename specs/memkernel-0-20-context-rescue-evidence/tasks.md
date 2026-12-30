@@ -16,8 +16,9 @@ Merged in #202; ticked on 2026-12-29 against the code on `main` at `121bad2`.
   in the 8 `memkernel_05:with_effect` sessions of the two `lc-rot-compact` chains, in both pilot runs, `/compact`'s
   printout lists the hook commands; and in 2 `lc-rot-repetition-flag-cleanup` sessions (`informed_rot` in the first
   run, `memkernel_05` in the second), a `find` the agent ran returned paths under `/opt/mk05/venv/`. In the
-  calibration's 204 streams it appears only in the SessionStart hooks' stderr (exit 0, not added to the context). This
-  leaves the calibration untouched and no measured group: distractor and resume run no compaction. The measured
+  calibration's 204 streams it appears only in the SessionStart hooks' stderr (exit 0, not added to the context), by
+  neither route. The pilot's exposures are in groups that are not measured, and distractor and resume run no
+  compaction; the agent's own search could still reach it in the measured run. The measured
   image's neutral names must hold against the agent's own filesystem search and against `/compact`'s printout of the
   hook commands. The blinding tests behind the US2 and US3 ticks check the tests' temporary paths only, so they
   cannot catch the image's; the measured image needs a check of its own before its run.

@@ -32,8 +32,9 @@ Mismatches:
   for one, but the image installs the 0.5 runtime at `/opt/mk05`. The agent saw `/opt/mk05` in 10 pilot sessions: 8
   `lc-rot-compact` sessions, where `/compact`'s printout lists the hook commands, and 2 `lc-rot-repetition` sessions,
   where the agent's own `find` returned paths under it. In the calibration's 204 streams `mk05` appears only in the
-  SessionStart hooks' stderr (exit 0), which is not added to the agent's context. The calibration is untouched, and no
-  measured group is affected: distractor and resume run no compaction. tasks.md leaves the item open: the measured
+  SessionStart hooks' stderr (exit 0), which is not added to the agent's context: neither route occurred there. The
+  pilot's exposures are in groups that are not measured; distractor and resume run no compaction, but the agent's own
+  search could still reach the folder in the measured run. tasks.md leaves the item open: the measured
   image needs neutral names that hold against both routes, and a blinding check of the image itself, before its run.
 - **A check of the current `main` with the stand-in** (`standin-check-2026-12-29.md`): with the effect present, no
   qualified chain's SessionStart block shows the old rule, but the page the block points to still names the live
