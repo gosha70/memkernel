@@ -42,7 +42,7 @@ its CUDA packages. It also holds pinned tools:
   `/opt/ws-governed-venv`, which `run.sh` passes to the runner (`--wiki-studio-cmd`). A paid run refuses to start
   unless both report 0.10.0 (specs/memkernel-0-16-lifecycle-corrections C2; #168 step 0)
 - memkernel and its embedding model, downloaded at build time
-- the `memkernel_05` runtime (#170): memkernel 0.5.0rc1 at `641a508` in `/opt/mk05`, with its own venv and the three
+- the `memkernel_05` runtime (#170): memkernel 0.5.0rc1 at `641a508` in `/opt/rt-a`, a folder that names neither the version nor the arm, with its own venv and the three
   hook scripts from that commit. `build.sh` stages its files from the pinned commit with
   `install_runtime_mk05.sh --files-only` (the image's tree has no history, so the build needs a full clone) and
   hands them to the build as the `mk05` context; the Dockerfile checks each against
@@ -150,7 +150,7 @@ Entry point modes (`run.sh`):
   `claude --version`, or names a spend limit other than the one entered; it then prices the pilot by G1's approved
   method and refuses when the estimate plus 30 percent exceeds the limit. Then `preflight` and two runner
   invocations, each `--phase calibration --preregistration FILE` with the calibration's slots and `memkernel_05`
-  on `/opt/mk05` (`--runtime mk05=...`): the four measured groups (`informed_rot:with_effect`,
+  on `/opt/rt-a` (`--runtime mk05=...`): the four measured groups (`informed_rot:with_effect`,
   `memkernel_05:with_effect`, `memkernel_05:effect_removed`) as `<run>-measured`, then `lc-rot-resume`
   (`informed_rot:with_effect`, `memkernel_05:with_effect`) as `<run>-resume`, since a run's slots must suit every task
   in it. The second does not start when the first fails. `scan_secrets.py` scans both, as for `calibrate`.

@@ -5,7 +5,7 @@ the API. The production `memkernel_fixed` arm is not in this build (P1).
 
 ## US1: runtimes, pinning, the test arms and the 0.5 CI job (PR 1; FR-001, FR-002)
 Merged in #202; ticked on 2026-12-29 against the code on `main` at `121bad2`.
-- [ ] `Runtime` (interpreter and hooks directory, under a neutral folder name such as `/opt/rt-a`) and
+- [x] `Runtime` (interpreter and hooks directory, under a neutral folder name such as `/opt/rt-a`) and
   `RunConfig.runtimes`; a named runtime runs everything with its
   interpreter in isolated mode: `[python, "-I", "-m", "memkernel.mcp.server"]`, `[python, "-I", <hook>]`,
   `[python, "-I", seed_ops.py]`; a test plants a `memkernel` package in the workspace and shows it does not shadow the
@@ -22,6 +22,21 @@ Merged in #202; ticked on 2026-12-29 against the code on `main` at `121bad2`.
   image's neutral names must hold against the agent's own filesystem search and against `/compact`'s printout of the
   hook commands. The blinding tests behind the US2 and US3 ticks check the tests' temporary paths only, so they
   cannot catch the image's; the measured image needs a check of its own before its run.
+  Fixed for the 0.5 runtime (2026-12-30): the image installs it at `/opt/rt-a`; `/opt/environment.txt`, which names
+  each runtime's folder with its version, is readable by root only (the build checks `agent` cannot read it); the
+  demo's runs have neutral ids; and `run.sh demo` checks the 0.5 arm's session in the image with `blinding.py` (the
+  tests' check, moved into the suite), so the image's own wiring is checked; the next image build's demo is its first
+  run in the image. Still open, for the measured image: the
+  0.10 runtime gets its own neutral folder, and the demo checks the fixed arm's session too, when `arms/memkernel_fixed/`
+  is added. The rename covers `/compact`'s printout of the hook commands, not the `find` route: each venv's
+  `site-packages/memkernel-<version>.dist-info/` (`direct_url.json`, `entry_points.txt`, `licenses/` and the rest)
+  names its version in a path, so any filesystem search that reaches it prints the version, deliberate or not (for
+  example `find / -name '*.json'`). What ties that version to the agent's own arm is its wiring: the settings,
+  `mcp.json`, the process list, or `/compact`'s printout. This is a disclosure for the measured preregistration.
+  Open for the measured run: after the run, scan each session's agent-visible stream lines (user and `tool_result`
+  messages, and assistant messages) for `blinding.forbidden`'s words, and list each hit per trial in the disclosure.
+  The demo checks the session's files before the run and cannot see what the agent's own searches return, which is
+  how the pilot's exposures happened.
 - [x] Arm config `runtime` and `env`: only `MEMKERNEL_RECALL_LOG` and `MEMKERNEL_CAPTURE`, `"0"` or `"1"`; every
   reserved key (project id, storage, wiki paths and mode, run, agent and task ids, `HOME`, `CLAUDE_CONFIG_DIR`,
   `HF_HOME`, `HF_HUB_OFFLINE`) and any other key refused at load (tests); `_write_wiring`, `_session_env`, hooks and

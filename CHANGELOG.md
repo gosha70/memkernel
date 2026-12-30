@@ -248,6 +248,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **The calibration image's 0.5 runtime is in a neutral folder** (#170; specs/memkernel-0-20-context-rescue-evidence
+  plan.md §1). It was in `/opt/mk05`, which the sessions' settings name in each hook command: the agent saw it in 10
+  of the pilot's sessions, through `/compact`'s printout of the hook commands and through its own `find`. It is now
+  `/opt/rt-a`, which covers the printout; a filesystem search can still reach the venv's
+  `memkernel-<version>.dist-info/`, which names the version (a disclosure for the measured run). `/opt/environment.txt`, which names each runtime's folder with its version, is readable by root only,
+  and the build checks that `agent` cannot read it. `run.sh demo` now checks the 0.5 arm's session in the image for
+  blinding (`blinding.py`, the tests' check moved into the suite): it fails when anything the agent could read names
+  the arm, a variant or a runtime version.
+
 - **The lifecycle suite seeds and probes the rot chains as the grader in the image** (#170). Each chain's folder is the
   harness's (`0o700`), and `seed_chain` and the exclusion probe handed the grader the session and the store inside it
   without letting it through the folder, as the lc-correct gate check does; in the image every `memkernel_05` chain of
