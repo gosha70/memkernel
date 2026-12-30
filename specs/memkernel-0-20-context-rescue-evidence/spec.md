@@ -103,8 +103,9 @@ a spend limit.
 ## Requirements
 
 - **FR-001 The `memkernel_fixed` arm.** A new arm, `arms/memkernel_fixed/`, that runs memkernel 0.10.0 installed from
-  PyPI (version and wheel sha256 pinned), with the hook scripts taken from the `v0.10.0` git tag, whose commit the
-  arm's config pins; the package does not contain them. It wires the four hooks as the README installs them,
+  the frozen 0.10.0 wheel (D11, amended 2026-12-30: built from the freeze commit, its sha256 pinned, and the same file
+  later published to PyPI), with the hook scripts taken from the freeze commit, which the arm's config pins; the
+  package does not contain them. It wires the four hooks as the README installs them,
   `SessionEnd` included, with capture off (D8). Its
   `arm_config_sha256` covers the hook files. It sets `MEMKERNEL_RECALL_LOG=true` and, per session,
   `MEMKERNEL_RUN_ID` (FR-005).
@@ -237,7 +238,8 @@ a spend limit.
 ## Constraints / What NOT to Build
 
 - No paid run, image build or announcement without the owner's approval at each step.
-- No release: the arm uses 0.10.0 when the owner publishes it.
+- No release before the report (D11, amended 2026-12-30): the arm measures the frozen 0.10.0 wheel, and 0.10.0 is
+  published, as that same file, once every open issue is closed.
 - No change to memkernel's code or settings. If a task shows a defect, it goes in its own issue.
 - No absolute relevance floor (#128 dropped it).
 - No change to the lc-correct task set or its published run; frozen arm files are not edited.
@@ -320,6 +322,25 @@ a spend limit.
   since Claude Code adds no other hook's output to the context, and the other hooks report time, characters, and
   tokens as "not applicable" (FR-004).
   **Recommendation, accepted by the owner on 2026-12-20:** accept these, and the report names them.
+- **D11 The frozen 0.10.0 wheel (the owner, 2026-12-30).** Every open issue (#216, #207, #210 and #170) is completed
+  before 0.10.0 is released, as for wiki-studio's releases. #170's arm was "memkernel 0.10.0, the released package",
+  which would put the release first. The arm measures instead the exact file that is then released:
+  - **The freeze.** After #216, #207 and #210 are merged, one commit on `main`, the freeze commit, sets 0.10.0 in
+    `pyproject.toml` and `src/memkernel/__init__.py`. `CHANGELOG.md` keeps the changes under `[Unreleased]`; it is
+    not in the wheel. The wheel is built from the freeze commit with a pinned Poetry version, and its sha256 is
+    committed and named in the preregistration.
+  - **The frozen files.** From the freeze until the release, nothing changes the wheel's inputs (`src/memkernel/`,
+    `pyproject.toml`, `README.md`, `LICENSE`, `NOTICE`) or the arm's hooks (`templates/hooks/`). A change to any of
+    them needs a new freeze and a new wheel, and voids a measured run already made with the old one.
+  - **The arm.** The measured image builds the wheel from the freeze commit with the pinned Poetry and refuses to
+    install it unless its sha256 matches the pin.
+  - **The release.** `v0.10.0` tags a `main` commit whose frozen files are identical to the freeze commit's.
+    `release.yml` pins the same Poetry version and refuses to publish a wheel whose sha256 differs from the pin.
+    After publishing, PyPI's 0.10.0 wheel is checked against the pin (SC-6).
+  - **The report** discloses that it measured the wheel before its publication, and names its sha256.
+  - **Open (owner):** a defect that the measured run finds goes in its own issue (Constraints). Whether such an
+    issue must also be closed before the release, which would mean a new freeze and a new measured run, or may wait
+    for 0.10.1.
 
 ## Amendment after the pilot (owner, 2026-12-27)
 
@@ -341,7 +362,23 @@ In compact and dilution, 0.5's injected block was wrong in every session and the
 the Analysis. D6 step 4 followed: 18 more distractor chains, for 20 (#222), and 2 more resume
 chains, for 4 (#223). The calibration (D6 step 5) ran on 2026-12-29 (`eval/lifecycle-suite/rot-calibration/results/RECORD-2026-12-29.md`, #226): 10 distractor
 chains qualified, D5's minimum, and all 4 resume chains are eligible. The measured run waits for 0.10.0 on PyPI
-(Order).
+(Order; amended 2026-12-30 by D11: it measures the frozen 0.10.0 wheel, released afterwards).
+
+## Amendment: the frozen 0.10.0 wheel (owner, 2026-12-30)
+
+The owner chose to complete every open issue before releasing 0.10.0 (D11). Checked on 2026-12-30, at `main`
+`d12b8fc`:
+
+- **The release workflow rebuilds the wheel.** `release.yml` runs on a pushed `v*` tag, builds with `poetry build`
+  and publishes what it built. So the tag is the release, and the measured wheel cannot come from a `v0.10.0` tag
+  pushed early. FR-001 now pins the freeze commit instead.
+- **Poetry's wheel is byte-reproducible here.** Two builds a minute apart, with a source file's mtime changed, and a
+  build from a fresh clone gave the same sha256 (`089bc29e…`, the 0.9.0 wheel, Poetry 2.4.3).
+- **The Poetry version is not pinned.** `release.yml` installs Poetry with `snok/install-poetry@v1` and no version,
+  and `pyproject.toml` requires `poetry-core` with no version, so a later release could build different bytes from
+  the same files. D11 pins it.
+- **The wheel's inputs.** It holds `src/memkernel/` and a `dist-info` whose `METADATA` carries `pyproject.toml`'s
+  fields and the whole `README.md`, with `LICENSE` and `NOTICE`.
 
 ## Success Criteria
 
@@ -354,7 +391,10 @@ chains qualified, D5's minimum, and all 4 resume chains are eligible. The measur
 - **SC-4** The suite's own tests, ruff and mypy pass.
 - **SC-5** The measured run's report states, per group, whether it was measured, the primary comparison, and the
   disclosures, including FR-006's selection and the ledger's limit.
+- **SC-6** (D11) PyPI's 0.10.0 wheel has the sha256 that the preregistration names.
 
 ## Order
 
-After #168's measured run (done, 2026-12-19). The measured run waits for 0.10.0 on PyPI.
+After #168's measured run (done, 2026-12-19). Amended 2026-12-30 (D11): #216, #207 and #210 are completed first;
+then the freeze; then the `memkernel_fixed` arm, the measured image, the preregistration, the paid run and the
+report; then the release of the frozen wheel as 0.10.0, and SC-6.
