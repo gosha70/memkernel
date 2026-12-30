@@ -29,9 +29,16 @@ Mismatches:
   0.10 arm (plan.md: "the pilot and the calibration need no 0.10.0"), so this changes nothing that is measured.
 - **The earlier mismatches stand** as recorded on 2026-12-27 and 2026-12-22 (D5, D8, D10, P1, the pilot step).
 - **The neutral runtime folder, a departure from the plan.** It is not a departure from the origin: plan.md §1 asks
-  for one, but the image installs the 0.5 runtime at `/opt/mk05`. In the pilot's and the calibration's streams,
-  `mk05` appears only in the SessionStart hooks' stderr (exit 0), which is not added to the agent's context.
-  tasks.md now leaves the item open: the measured image needs a neutral name before its run.
+  for one, but the image installs the 0.5 runtime at `/opt/mk05`. The agent saw `/opt/mk05` in 10 pilot sessions: 8
+  `lc-rot-compact` sessions, where `/compact`'s printout lists the hook commands, and 2 `lc-rot-repetition` sessions,
+  where the agent's own `find` returned paths under it. In the calibration's 204 streams `mk05` appears only in the
+  SessionStart hooks' stderr (exit 0), which is not added to the agent's context. The calibration is untouched, and no
+  measured group is affected: distractor and resume run no compaction. tasks.md leaves the item open: the measured
+  image needs neutral names that hold against both routes, and a blinding check of the image itself, before its run.
+- **A check of the current `main` with the stand-in** (`standin-check-2026-12-29.md`): with the effect present, no
+  qualified chain's SessionStart block shows the old rule, but the page the block points to still names the live
+  source memory, which `get` returns unmarked. The chains are unchanged (FR-006), and the measured preregistration's
+  selection disclosure must cite the check.
 
 Verdict: aligned
 Confidence: medium
