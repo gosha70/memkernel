@@ -386,6 +386,12 @@ def pilot_means(receipts: list[dict[str, Any]], prices: dict[str, float]) -> dic
     return {key: sum(costs) / len(costs) for key, costs in sorted(by.items())}
 
 
+def rot_estimate_sources(parameters: dict[str, Any]) -> list[str]:
+    """The receipts files a context-rot phase is priced from, in reading order: the pilot proxy for the pilot, else
+    the block's pilot_receipts. ``cost_check.py`` uses the same rule."""
+    return [PILOT_PROXY_RECEIPTS] if parameters["phase"] == "pilot" else list(parameters[ROT_PILOT_RECEIPTS])
+
+
 def rot_estimate(parameters: dict[str, Any], receipts: list[dict[str, Any]]) -> dict[str, Any]:
     """A context-rot phase by G1's approved method, repriced at the phase's prices: every chain of the phase's slots
     (ROT_SLOT_TABLE) for each task and run. The pilot: each chain at the pilot proxy. The calibration: each (group,
@@ -529,7 +535,7 @@ def _rot_main(args: argparse.Namespace) -> int:
         print("\n".join(rot_runner_args(parameters, args.invocation)))
         return 0
     try:
-        sources = [PILOT_PROXY_RECEIPTS] if parameters["phase"] == "pilot" else list(parameters[ROT_PILOT_RECEIPTS])
+        sources = rot_estimate_sources(parameters)
         receipts = [receipt for source in sources for receipt in read_receipts(args.repo / source)]
         source = ", ".join(sources)
         result = rot_estimate(parameters, receipts)
