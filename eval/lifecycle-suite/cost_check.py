@@ -17,8 +17,9 @@ is measured from the nearer end. It exits 1 when that gap is more than GAP_LIMIT
 prices or the token counts are wrong, as when Claude Code priced cache reads at $0.20 per million tokens instead of
 the published $0.10. The estimate's own gap is reported, not
 enforced: an estimate is a forecast, and the preflight margin already covers it. Exit 2: an input that cannot be
-read (the block, a receipts file, a receipt's token counts), a billed amount that is not a positive number, or a
-block whose estimate is not a positive amount.
+read (the block, a receipts file, a receipt's token counts), a receipt's tokens the block has no price for (1-hour
+cache writes, priced by a block with one cache_write rate; #216, change 4), a billed amount that is not a positive
+number, or a block whose estimate is not a positive amount.
 """
 
 from __future__ import annotations
@@ -38,7 +39,7 @@ GAP_LIMIT = 0.10  # #216: investigate a gap of more than about 10 percent
 def receipts_cost(receipts: list[dict[str, Any]], prices: dict[str, float]) -> dict[str, float]:
     """The run's cost at ``prices``: its tokens only, and with the compaction calls' input priced as input (the
     estimator's method; a receipt's own tokens never include that input)."""
-    tokens = sum(r["tokens"][cls] * prices[cls] for r in receipts for cls in estimate.TOKEN_CLASSES)
+    tokens = sum(estimate.priced_tokens(r, prices) for r in receipts)
     compaction = sum(r["compaction_tokens_estimate"] for r in receipts) * prices["input"]
     return {"tokens_usd": tokens / estimate.PER_TOKEN, "method_usd": (tokens + compaction) / estimate.PER_TOKEN}
 
@@ -78,7 +79,7 @@ def check(
     """The table's lines and whether the receipts and the bill agree within GAP_LIMIT."""
     if not forecast["subtotal_usd"] > 0:  # "not > 0", not "<= 0": it refuses NaN too
         raise ValueError("the block's estimate is not a positive amount, so there is nothing to compare")
-    prices = {k: float(v) for k, v in parameters["prices_usd_per_mtok"].items()}
+    prices = estimate.block_prices(parameters)
     cost = receipts_cost(receipts, prices)
     low, high = cost["tokens_usd"], cost["method_usd"]
     to_bill, end = bill_gap(low, high, billed)

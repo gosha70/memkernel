@@ -45,6 +45,7 @@ from records import (
     CALIBRATION_ONLY_SCHEMA_VERSION,
     read_receipts,
     sha256_bytes,
+    token_counts,
     validate_report_receipt,
 )
 
@@ -160,7 +161,7 @@ def assemble(receipts: list[dict[str, Any]], truncated: list[dict[str, Any]] | N
         if invalid is None:
             # a timeout in any session is the trial's outcome (FR-015a)
             outcome = "timeout" if any(r["outcome"] == "timeout" for r in sessions) else last["outcome"]
-        tokens = {key: sum(r["tokens"][key] for r in sessions) for key in first["tokens"]}
+        tokens = {key: sum(_tokens(r)[key] for r in sessions) for key in SHOWN_TOKEN_CLASSES}
         diagnostics = {
             name: (
                 sum(r.get("diagnostics", {}).get(name, {}).get("numerator", 0) for r in sessions),
@@ -309,7 +310,7 @@ def _tokens_by_group(trials: list[Trial]) -> list[str]:
     ]
     for group, arm in sorted({(t.group, t.arm) for t in trials}):
         rows = [t for t in trials if t.group == group and t.arm == arm]
-        sums = {k: sum(t.tokens.get(k, 0) for t in rows) for k in TOKEN_CLASSES}
+        sums = {k: sum(t.tokens.get(k, 0) for t in rows) for k in SHOWN_TOKEN_CLASSES}
         lines.append(
             f"| {group} | {arm} | {len(rows)} | {sums['input']} | {sums['cache_write']} | {sums['cache_read']} "
             f"| {sums['output']} |"
@@ -966,7 +967,7 @@ def render(receipts: list[dict[str, Any]], params: dict[str, Any], hook_tokens: 
         sections, inferential = _zero_five_sections(trials, params, arms)
         out += sections
     if measured:
-        measured_totals = {k: sum(r["tokens"][k] for r in measured) for k in TOKEN_CLASSES}
+        measured_totals = {k: sum(_tokens(r)[k] for r in measured) for k in SHOWN_TOKEN_CLASSES}
         out += [
             "## Token usage (measured)",
             "",
@@ -994,7 +995,7 @@ def render(receipts: list[dict[str, Any]], params: dict[str, Any], hook_tokens: 
             ),
             "",
         ]
-    totals = {k: sum(r["tokens"][k] for r in calibration) for k in ("input", "cache_write", "cache_read", "output")}
+    totals = {k: sum(_tokens(r)[k] for r in calibration) for k in SHOWN_TOKEN_CLASSES}
     reasons: dict[str, int] = defaultdict(int)
     for r in calibration:
         if not r["valid"]:
@@ -1021,7 +1022,20 @@ def render(receipts: list[dict[str, Any]], params: dict[str, Any], hook_tokens: 
     return "\n".join(out)
 
 
-TOKEN_CLASSES = ("input", "cache_write", "cache_read", "output")
+# The token classes as the report shows them: one cache-write figure, both durations (records.TOKEN_CLASSES splits it)
+SHOWN_TOKEN_CLASSES = ("input", "cache_write", "cache_read", "output")
+
+
+def _tokens(receipt: dict[str, Any]) -> dict[str, int]:
+    """A receipt's tokens by the report's SHOWN_TOKEN_CLASSES: cache writes of both durations as one cache_write count
+    (#216, change 4), so the published reports of earlier receipts regenerate byte for byte."""
+    counts = token_counts(receipt)
+    return {
+        "input": counts["input"],
+        "cache_write": counts["cache_write_5m"] + counts["cache_write_1h"],
+        "cache_read": counts["cache_read"],
+        "output": counts["output"],
+    }
 
 
 def _calibration_api_errors(sessions: list[dict[str, Any]]) -> str:
@@ -1048,14 +1062,14 @@ def _usage_ranges(sessions: list[dict[str, Any]]) -> list[str]:
     from statistics import median
 
     lines = [
-        "| Arm | Sessions | " + " | ".join(f"{c} min / median / max" for c in TOKEN_CLASSES) + " |",
-        "|---|---|" + "---|" * len(TOKEN_CLASSES),
+        "| Arm | Sessions | " + " | ".join(f"{c} min / median / max" for c in SHOWN_TOKEN_CLASSES) + " |",
+        "|---|---|" + "---|" * len(SHOWN_TOKEN_CLASSES),
     ]
     for arm in sorted({r["arm"] for r in sessions}):
         rows = [r for r in sessions if r["arm"] == arm]
         cells = []
-        for cls in TOKEN_CLASSES:
-            values = sorted(r["tokens"][cls] for r in rows)
+        for cls in SHOWN_TOKEN_CLASSES:
+            values = sorted(_tokens(r)[cls] for r in rows)
             cells.append(f"{values[0]} / {_count(median(values))} / {values[-1]}")
         lines.append(f"| {arm} | {len(rows)} | " + " | ".join(cells) + " |")
     return [*lines, ""]
@@ -1102,7 +1116,7 @@ def _budget_by_arm(sessions: list[dict[str, Any]]) -> list[str]:
     ]
     for arm in sorted({r["arm"] for r in sessions}):
         rows = [r for r in sessions if r["arm"] == arm]
-        received = sum(r["tokens"]["input"] + r["tokens"]["cache_write"] + r["tokens"]["cache_read"] for r in rows)
+        received = sum(_tokens(r)[cls] for r in rows for cls in ("input", "cache_write", "cache_read"))
         estimate = sum(r["compaction_tokens_estimate"] for r in rows)
         lines.append(f"| {arm} | {received} | {estimate} | {received + estimate} |")
     return [*lines, ""]

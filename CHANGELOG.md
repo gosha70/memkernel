@@ -45,6 +45,16 @@ All notable changes to this project are documented here. The format follows
   pricing cache reads at $0.20 per million tokens. All three #170 paid runs fall inside their ranges: the
   calibration ($7.04 billed, $7.04 from the receipts) and the pilot's two attempts ($1.18 within $1.00 to $1.32;
   $2.66 within $2.49 to $2.80).
+- **Cache writes by duration** (#216, change 4). Receipts move to schema version 5: `tokens` records
+  `cache_write_5m` and `cache_write_1h`, from Claude Code's `usage.cache_creation`, in place of one `cache_write`
+  count, and `estimate.py` and `cost_check.py` price each at its own rate ($2.50 and $4.00 per million tokens at
+  `claude-sonnet-5-5`'s prices of 2026-12-26). Version 4 is frozen as `receipt.schema.v4.json`, and every committed
+  receipt still loads: its one `cache_write` count is read as 5-minute writes, priced at the 5-minute rate, so every
+  committed block's estimate and cost check is unchanged. A parameter block names `cache_write_5m` and
+  `cache_write_1h` prices; one with a single `cache_write` price, as every committed block has, is read the same way
+  and refuses to price 1-hour writes, and `estimate.py --limit`, which `run.sh` calls before every paid run, refuses
+  it, so a paid run's block names both rates. Reports still show one cache-write figure, both durations together, so the
+  published reports regenerate byte for byte.
 
 - **`run.sh calibrate-rot` and `vm.sh calibrate-rot`** (#170, US11): the context-rot calibration, checked and run as
   the pilot is, from a committed `phase: calibration` parameter block. `estimate.py --rot` now takes the block's
