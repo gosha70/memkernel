@@ -27,6 +27,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **A paid run's prices must be at most a week old** (#216, change 1). Before the key is used, `estimate.py --limit`,
+  which `run.sh` calls for `measure`, `pilot` and `calibrate-rot`, now refuses a parameter block whose `prices_as_of`
+  is more than 7 days before today (UTC) or after it, or that names no `prices_source` (the https page the prices
+  were read from). Re-pricing a past block without `--limit` still works, and `--as-of DATE` fixes the date the age
+  is counted to.
+- **A weekly price watch** (#216, change 2). `eval/lifecycle-suite/price_watch.py` reads the "Model pricing" table of
+  the public price page and compares the `claude-sonnet-5-5` row with the committed
+  `eval/lifecycle-suite/prices/claude-sonnet-5-5.json`. It exits 1 when a price changed, and 2 when the table or row
+  can no longer be read. The `Price watch` workflow runs it every Monday, and on pull requests that change the watch.
+  It is standard library only and needs no key.
+
 - **`run.sh calibrate-rot` and `vm.sh calibrate-rot`** (#170, US11): the context-rot calibration, checked and run as
   the pilot is, from a committed `phase: calibration` parameter block. `estimate.py --rot` now takes the block's
   `pilot_receipts` as a list of committed receipts files read in order, so the calibration is priced from the pilot's
