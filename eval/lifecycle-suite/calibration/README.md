@@ -434,8 +434,10 @@ update that file and the blocks of upcoming paid runs when it does.
 
 After each paid run, put its estimate, its receipts' cost and its bill side by side (#216): read the billed amount
 in the Console (Usage), then run `python3 eval/lifecycle-suite/cost_check.py --preregistration BLOCK --receipts
-FILE... --billed USD` (add `--rot` for a context-rot block). It prints a table for the run's record, and exits 1
-when the receipts at the block's prices and the bill differ by more than 10 percent; then check the block's prices
+FILE... --billed USD` (add `--rot` for a context-rot block). It prints a table for the run's record. The receipts
+give a range: their tokens only, which leave out the compaction calls the API billed, up to the estimator's method,
+which adds those calls' estimated input. A bill inside the range is a gap of 0; outside it, the gap is measured from
+the nearer end. It exits 1 when the bill is more than 10 percent outside the range; then check the block's prices
 against the price page and the receipts' token counts against the raw streams. It exits 2 when an input cannot be
 read or the billed amount is not a positive number.
 The tasks, arms, runs per arm per task and model all come from the

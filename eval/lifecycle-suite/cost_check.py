@@ -7,13 +7,15 @@
 After a paid run, put three amounts side by side, at the block's prices:
 
 - the estimate, computed again from the block as ``estimate.py`` computes it (without the preflight margin);
-- the cost of the run's own receipts, tokens only and by the estimator's method (the compaction calls' input,
-  ``compaction_tokens_estimate``, priced as input);
+- the cost of the run's own receipts, as a range: low, its tokens only, which leave out the compaction calls the API
+  billed; high, the estimator's method, which adds those calls' input as estimated (``compaction_tokens_estimate``,
+  priced as input). A run without compaction has one figure;
 - the billed amount, typed from the Console (or the Usage & Cost API).
 
-It prints a Markdown table for the run's record. It exits 1 when the receipts at the block's prices and the bill
-differ by more than GAP_LIMIT (10 percent): then the prices or the token counts are wrong, as when Claude Code priced
-cache reads at $0.20 per million tokens instead of the published $0.10. The estimate's own gap is reported, not
+It prints a Markdown table for the run's record. A bill inside the receipts' range is a gap of 0; outside it, the gap
+is measured from the nearer end. It exits 1 when that gap is more than GAP_LIMIT (10 percent) of the bill: then the
+prices or the token counts are wrong, as when Claude Code priced cache reads at $0.20 per million tokens instead of
+the published $0.10. The estimate's own gap is reported, not
 enforced: an estimate is a forecast, and the preflight margin already covers it. Exit 2: an input that cannot be
 read (the block, a receipts file, a receipt's token counts), a billed amount that is not a positive number, or a
 block whose estimate is not a positive amount.
@@ -58,6 +60,18 @@ def gap(amount: float, reference: float) -> float:
     return round((amount - reference) / reference, 3) + 0.0
 
 
+def bill_gap(low: float, high: float, billed: float) -> tuple[float, str]:
+    """The receipts' range [low, high] against the bill: 0 inside it, else from the nearer end, as a fraction of the
+    bill (positive when the receipts are above it); and which end it is measured from. Compared in cents, as the
+    bill is: receipts of $7.0399 and a bill of $7.04 agree."""
+    low, high, billed = round(low, 2), round(high, 2), round(billed, 2)
+    if low <= billed <= high:
+        return 0.0, "inside"
+    if billed < low:
+        return gap(low, billed), "low"
+    return gap(high, billed), "high"
+
+
 def check(
     parameters: dict[str, Any], forecast: dict[str, Any], receipts: list[dict[str, Any]], billed: float
 ) -> tuple[bool, list[str]]:
@@ -66,27 +80,36 @@ def check(
         raise ValueError("the block's estimate is not a positive amount, so there is nothing to compare")
     prices = {k: float(v) for k, v in parameters["prices_usd_per_mtok"].items()}
     cost = receipts_cost(receipts, prices)
-    actual = cost["method_usd"]
-    to_bill, to_estimate = gap(actual, billed), gap(actual, forecast["subtotal_usd"])
+    low, high = cost["tokens_usd"], cost["method_usd"]
+    to_bill, end = bill_gap(low, high, billed)
+    to_estimate = gap(high, forecast["subtotal_usd"])
     allowance = float(parameters["invalid_allowance"])
+    where = {
+        "inside": f"The bill is inside the receipts' range (${low:.2f} to ${high:.2f}): a gap of 0.",
+        "low": f"The bill is below the receipts' range: {to_bill:+.1%} of the bill, from its low end (tokens only).",
+        "high": f"The bill is above the receipts' range: {to_bill:+.1%} of the bill, from its high end (the "
+        "estimator's method).",
+    }[end]
     lines = [
         f"Prices of {parameters['prices_as_of']}; {len(receipts)} receipts.",
         "",
         "| | USD |",
         "|---|---|",
         f"| Billed (Console) | {billed:.2f} |",
-        f"| Receipts at the block's prices, by the estimator's method | {actual:.2f} |",
-        f"| Receipts at the block's prices, tokens only | {cost['tokens_usd']:.2f} |",
+        f"| Receipts at the block's prices, low: tokens only | {low:.2f} |",
+        f"| Receipts at the block's prices, high: the estimator's method (compaction input as estimated) | "
+        f"{high:.2f} |",
         f"| Estimate | {forecast['subtotal_usd']:.2f}, or {forecast['total_usd']:.2f} with the {allowance:.0%} "
         "allowance |",
         "",
-        f"The receipts are {to_bill:+.1%} from the bill and {to_estimate:+.1%} from the estimate before the allowance.",
+        where,
+        f"The estimator's method is {to_estimate:+.1%} from the estimate before the allowance.",
     ]
     agrees = abs(to_bill) <= GAP_LIMIT
     if not agrees:
         lines.append(
-            f"The receipts and the bill differ by more than {GAP_LIMIT:.0%}: check the block's prices against the "
-            "price page and the receipts' token counts against the raw streams."
+            f"The bill is more than {GAP_LIMIT:.0%} outside the receipts' range: check the block's prices against "
+            "the price page and the receipts' token counts against the raw streams."
         )
     return agrees, lines
 

@@ -4,11 +4,14 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from tests.unit._lifecycle_suite import REPO_ROOT, SUITE_DIR, load
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 cost_check = load("cost_check")
 records = load("records")
@@ -19,6 +22,15 @@ RECEIPTS = [
     CALIBRATION / "results" / "receipts-20261229T154845Z-measured.jsonl",
     CALIBRATION / "results" / "receipts-20261229T154845Z-resume.jsonl",
 ]
+PILOT = SUITE_DIR / "pilot"
+PILOT_BLOCK = PILOT / "pilot-parameters.md"  # both attempts were priced at its prices of 2026-12-26
+
+
+def _pilot(run: str) -> list[str]:
+    return [str(PILOT / "results" / f"receipts-{run}-{kind}.jsonl") for kind in ("measured", "resume")]
+
+
+FIRST, SECOND = _pilot("20261226T234521Z"), _pilot("20261227T182426Z")
 PRICES = {"input": 2.0, "cache_write": 2.5, "cache_read": 0.1, "output": 10.0}
 
 
@@ -41,20 +53,52 @@ def test_the_committed_calibration_agrees_with_its_bill() -> None:
     receipts = [r for path in RECEIPTS for r in records.read_receipts(path)]
     agrees, lines = cost_check.check(parameters, forecast, receipts, billed=7.04)
     assert agrees
-    assert "| Receipts at the block's prices, by the estimator's method | 7.04 |" in lines
+    assert "| Receipts at the block's prices, low: tokens only | 7.04 |" in lines
     assert "| Estimate | 6.87, or 8.24 with the 20% allowance |" in lines
-    assert lines[-1] == "The receipts are +0.0% from the bill and +2.5% from the estimate before the allowance."
+    assert "The bill is inside the receipts' range ($7.04 to $7.04): a gap of 0." in lines
+    assert lines[-1] == "The estimator's method is +2.5% from the estimate before the allowance."
 
 
-@pytest.mark.parametrize(("billed", "code"), [(7.04, 0), (7.70, 0), (6.00, 1), (8.00, 1), (0, 2), (float("nan"), 2)])
-def test_the_cli_fails_a_gap_over_ten_percent_between_receipts_and_bill(
-    billed: float, code: int, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(
+    ("low", "high", "billed", "expected"),
+    [
+        (1.00, 1.32, 1.18, (0.0, "inside")),
+        (1.00, 1.32, 1.00, (0.0, "inside")),
+        (7.0399, 7.0399, 7.04, (0.0, "inside")),  # compared in cents, as the bill is
+        (1.00, 1.32, 0.85, (0.176, "low")),
+        (1.00, 1.32, 1.60, (-0.175, "high")),
+    ],
+)
+def test_the_bill_is_compared_with_the_receipts_range(
+    low: float, high: float, billed: float, expected: tuple[float, str]
 ) -> None:
-    argv = ["--rot", "--preregistration", str(BLOCK), "--receipts", *map(str, RECEIPTS), "--billed", str(billed)]
+    assert cost_check.bill_gap(low, high, billed) == expected
+
+
+@pytest.mark.parametrize(
+    ("block", "receipts", "billed", "code"),
+    [
+        # The three paid runs at their bills (RECORD-2026-12-29, RECORD-2026-12-27): all inside their ranges.
+        (BLOCK, list(map(str, RECEIPTS)), 7.04, 0),
+        (PILOT_BLOCK, SECOND, 2.66, 0),  # receipts $2.49 to $2.80
+        (PILOT_BLOCK, FIRST, 1.18, 0),  # receipts $1.00 to $1.32: +11.5% from the high end alone
+        # The first attempt's range, $1.00 to $1.32: within 10% of each end passes, more fails.
+        (PILOT_BLOCK, FIRST, 0.95, 0),
+        (PILOT_BLOCK, FIRST, 1.40, 0),
+        (PILOT_BLOCK, FIRST, 0.85, 1),
+        (PILOT_BLOCK, FIRST, 1.60, 1),
+        (BLOCK, list(map(str, RECEIPTS)), 0, 2),
+        (BLOCK, list(map(str, RECEIPTS)), float("nan"), 2),
+    ],
+)
+def test_the_cli_fails_a_bill_over_ten_percent_outside_the_receipts_range(
+    block: Path, receipts: list[str], billed: float, code: int, capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv = ["--rot", "--preregistration", str(block), "--receipts", *receipts, "--billed", str(billed)]
     assert cost_check.main(argv) == code
     out = capsys.readouterr()
     if code == 1:
-        assert "differ by more than 10%: check the block's prices" in out.out
+        assert "more than 10% outside the receipts' range: check the block's prices" in out.out
     if code == 2:
         assert "--billed must be a finite, positive amount" in out.err
 
