@@ -1,0 +1,40 @@
+# Copyright (c) 2026 EGOGE
+# SPDX-License-Identifier: Apache-2.0
+name: Price watch
+
+# #216, change 2: the published price of the lifecycle suite's model against the committed price file
+# (eval/lifecycle-suite/prices/claude-sonnet-5-5.json). It fails when a price changes (exit 1) or the page's table
+# can no longer be read (exit 2): re-read the prices, then update the file and the block of every upcoming paid run.
+# The page is public and needs no key. Not a required check: a price change must not block unrelated pull requests,
+# so it runs on a pull request only when the watch itself changes.
+
+on:
+  schedule:
+    - cron: "41 6 * * 1"  # weekly, Monday 06:41 UTC
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - "eval/lifecycle-suite/price_watch.py"
+      - "eval/lifecycle-suite/prices/**"
+      - ".github/workflows/price-watch.yml"
+
+concurrency:
+  group: price-watch-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  price-watch:
+    name: Price watch (claude-sonnet-5-5)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Compare the published prices with the committed file
+        run: python3 eval/lifecycle-suite/price_watch.py

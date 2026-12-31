@@ -10,6 +10,7 @@ from __future__ import annotations
 import io
 import json
 from contextlib import redirect_stderr, redirect_stdout
+from datetime import date
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -46,6 +47,7 @@ def _rot_params(phase: str, tasks: list[str], **overrides: Any) -> dict[str, Any
         "runs_per_slot_per_task": 3,
         "prices_usd_per_mtok": UNIT_PRICES,
         "prices_as_of": "2026-12-22",
+        "prices_source": "https://platform.claude.com/docs/en/about-claude/pricing",
         "invalid_allowance": 0.2,
         "spend_limit_usd": 100,
     }
@@ -181,7 +183,9 @@ def test_the_rot_cli_prices_the_phase_and_applies_the_preflight_margin(tmp_path:
     def cli(*extra: str) -> tuple[int, str, str]:
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):
-            code = estimate.main(["--rot", "--preregistration", str(block), "--repo", str(tmp_path), *extra])
+            code = estimate.main(
+                ["--rot", "--preregistration", str(block), "--repo", str(tmp_path), "--as-of", "2026-12-23", *extra]
+            )
         return code, out.getvalue(), err.getvalue()
 
     code, out, _ = cli()
@@ -194,6 +198,50 @@ def test_the_rot_cli_prices_the_phase_and_applies_the_preflight_margin(tmp_path:
     assert code == 1 and "the estimate plus 30%, $0.94, exceeds the spend limit $0.50; refusing" in err
     code, _, err = cli("--limit", "2")
     assert code == 1 and "is not the preregistered $0.50" in err
+
+
+@pytest.mark.parametrize(
+    ("changes", "as_of", "passes", "message"),
+    [
+        ({}, "2026-12-22", True, "prices of 2026-12-22, 0 day(s) old"),
+        ({}, "2026-12-29", True, "prices of 2026-12-22, 7 day(s) old"),
+        ({}, "2026-12-30", False, "are 8 days old, more than 7"),
+        ({}, "2026-12-21", False, "is after today, 2026-12-21"),
+        ({"prices_source": None}, "2026-12-22", False, "names no prices_source"),
+        ({"prices_source": "http://platform.claude.com/pricing"}, "2026-12-22", False, "names no prices_source"),
+        ({"prices_as_of": "last week"}, "2026-12-22", False, "is not a date"),
+        ({"prices_as_of": "20261222"}, "2026-12-22", False, "is not a date"),
+    ],
+)
+def test_a_paid_runs_prices_must_be_a_week_old_at_most_with_their_source(
+    changes: dict[str, Any], as_of: str, passes: bool, message: str
+) -> None:
+    """#216 (1): before the key, the block's prices were read within the last week from an https price page."""
+    params = {k: v for k, v in {**_rot_params("pilot", ["lc-rot-compact-a"]), **changes}.items() if v is not None}
+    passed, line = estimate.check_prices_fresh(params, date.fromisoformat(as_of))
+    assert passed is passes and message in line, line
+
+
+def test_stale_prices_refuse_the_preflight_before_the_limit_is_checked(tmp_path: Path) -> None:
+    """#216 (1), through the CLI: a block whose prices are over a week old is refused with --limit, and the message
+    says where to re-read them; without --limit (re-pricing a past run) the estimate still prints."""
+    (tmp_path / "pilot.jsonl").write_text("".join(json.dumps(r) + "\n" for r in _complete_pilot()))
+    params = _rot_params("calibration", ["lc-rot-compact-a"], runs_per_slot_per_task=1, spend_limit_usd=1)
+    block = tmp_path / "block.md"
+    block.write_text(_block(**params))
+
+    def cli(*extra: str) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = estimate.main(["--rot", "--preregistration", str(block), "--repo", str(tmp_path), *extra])
+        return code, out.getvalue(), err.getvalue()
+
+    code, out, _ = cli("--as-of", "2027-01-15")
+    assert code == 0 and "the calibration: $0.72" in out
+    code, _, err = cli("--as-of", "2027-01-15", "--limit", "1")
+    assert code == 1
+    assert "the prices of 2026-12-22 are 24 days old, more than 7; re-read them from https://" in err
+    assert "spend limit" not in err
 
 
 def test_the_rot_cli_reads_the_pilot_receipts_files_in_their_listed_order(tmp_path: Path) -> None:
