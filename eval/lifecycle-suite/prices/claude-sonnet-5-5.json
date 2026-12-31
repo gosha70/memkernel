@@ -1,0 +1,13 @@
+{
+  "model": "claude-sonnet-5-5",
+  "page_model": "Claude Sonnet 5.5",
+  "source": "https://platform.claude.com/docs/en/about-claude/pricing.md",
+  "prices_as_of": "2026-12-31",
+  "usd_per_mtok": {
+    "input": 2.0,
+    "cache_write_5m": 2.5,
+    "cache_write_1h": 4.0,
+    "cache_read": 0.1,
+    "output": 10.0
+  }
+}

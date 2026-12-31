@@ -8,8 +8,10 @@ tasks, arms and runs, at the preregistered prices, plus the preregistered allowa
 
     estimate.py --preregistration FILE [--limit USD]   print the estimate (lc-correct: by the approved method, see
                                                         CORRECT_COST_GROUP); with --limit, refuse (exit 1) when the
-                                                        estimate plus PREFLIGHT_MARGIN exceeds the limit, or when the
-                                                        limit is not the preregistered one
+                                                        estimate plus PREFLIGHT_MARGIN exceeds the limit, when the
+                                                        limit is not the preregistered one, or when the prices are
+                                                        stale (#216: prices_as_of over PRICES_MAX_AGE_DAYS before
+                                                        --as-of, default today, or no https prices_source)
     estimate.py --preregistration FILE --runner-args   print the runner's --task/--arm/--runs/--model arguments; an
                                                         lc-correct preregistration must also hold a complete analysis
 
@@ -20,7 +22,7 @@ tasks, arms and runs, at the preregistered prices, plus the preregistered allowa
     estimate.py --rot --preregistration FILE [--phase P] [--claude-code-version V] [--limit USD]
         a context-rot phase (pilot, calibration or measured), priced by G1's approved method (memkernel-0-20 plan,
         G1): see rot_estimate; FILE is the phase's parameter block, ROT_REQUIRED. Refuse (exit 1) unless the block is
-        phase P's and the image's Claude Code version is the block's
+        phase P's and the image's Claude Code version is the block's; with --limit, the same price and limit checks
     estimate.py --rot --preregistration FILE [--phase P] [--claude-code-version V] --runner-args --invocation KIND
         the same checks, then the runner's --task/--slot/--runs/--phase/--model arguments for one runner invocation:
         the block's tasks of KIND (measured: the four measured groups; resume: lc-rot-resume) with the phase's slots
@@ -37,6 +39,7 @@ import math
 import re
 import sys
 from collections import defaultdict
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -49,6 +52,12 @@ PREFLIGHT_MARGIN = 0.30  # FR-016: preflight refuses when the estimate plus 30 p
 GROUPS = ("lc-retain", "lc-reval", "lc-wiki", "lc-compact")
 TOKEN_CLASSES = ("input", "cache_write", "cache_read", "output")
 PER_TOKEN = 1_000_000  # prices are USD per million tokens
+# #216 (1): before a paid run, the block's prices must have been read within the last PRICES_MAX_AGE_DAYS days,
+# from the https page PRICES_SOURCE names, so prices are re-read before every paid run.
+PRICES_MAX_AGE_DAYS = 7
+PRICES_SOURCE = "prices_source"
+PRICES_SOURCE_SCHEME = "https://"
+_ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")  # date.fromisoformat also takes 20261222 and week dates
 REQUIRED = (
     "model",
     "tasks",
@@ -428,6 +437,38 @@ def rot_estimate(parameters: dict[str, Any], receipts: list[dict[str, Any]]) -> 
     }
 
 
+def check_prices_fresh(parameters: dict[str, Any], today: date) -> tuple[bool, str]:
+    """#216 (1): the block's prices were read at most PRICES_MAX_AGE_DAYS days before ``today`` (not after it), from
+    the https page its ``prices_source`` names. Returns whether it passes, and the line to print."""
+    source = parameters.get(PRICES_SOURCE)
+    if not (isinstance(source, str) and source.startswith(PRICES_SOURCE_SCHEME)):
+        return False, f"estimate: the block names no {PRICES_SOURCE} (an https URL of the price page); refusing"
+    try:
+        if not _ISO_DATE.match(str(parameters["prices_as_of"])):
+            raise ValueError("not YYYY-MM-DD")
+        read_on = date.fromisoformat(str(parameters["prices_as_of"]))
+    except ValueError:
+        return False, f"estimate: prices_as_of {parameters['prices_as_of']!r} is not a date (YYYY-MM-DD); refusing"
+    age = (today - read_on).days
+    if age < 0:
+        return False, f"estimate: prices_as_of {read_on} is after today, {today}; refusing"
+    if age > PRICES_MAX_AGE_DAYS:
+        return False, (
+            f"estimate: the prices of {read_on} are {age} days old, more than {PRICES_MAX_AGE_DAYS}; re-read them "
+            f"from {source} and update the block; refusing"
+        )
+    return True, f"estimate: prices of {read_on}, {age} day(s) old, from {source}"
+
+
+def preflight(total: float, parameters: dict[str, Any], limit: float, today: date) -> tuple[bool, list[str]]:
+    """Every check before the key: the prices are fresh (#216), then the spend limit (FR-016)."""
+    fresh, line = check_prices_fresh(parameters, today)
+    if not fresh:
+        return False, [line]
+    passed, limit_line = check_limit(total, parameters, limit)
+    return passed, [line, limit_line]
+
+
 def check_limit(total: float, parameters: dict[str, Any], limit: float) -> tuple[bool, str]:
     """The preflight check (FR-016): the limit entered is the preregistered one, and the estimate plus
     PREFLIGHT_MARGIN is within it. Returns whether it passes, and the line to print."""
@@ -504,8 +545,14 @@ def _rot_main(args: argparse.Namespace) -> int:
     )
     if args.limit is None:
         return 0
-    passed, line = check_limit(result["total_usd"], parameters, args.limit)
-    print(line, file=sys.stdout if passed else sys.stderr)
+    return _report_preflight(result["total_usd"], parameters, args)
+
+
+def _report_preflight(total: float, parameters: dict[str, Any], args: argparse.Namespace) -> int:
+    passed, lines = preflight(total, parameters, args.limit, args.as_of)
+    for line in lines[:-1]:
+        print(line)
+    print(lines[-1], file=sys.stdout if passed else sys.stderr)
     return 0 if passed else 1
 
 
@@ -549,6 +596,12 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--preregistration", type=Path, required=True)
     parser.add_argument("--repo", type=Path, default=REPO_DIR, help="where calibration_receipts is relative to")
     parser.add_argument("--limit", type=float, help="the workspace's spend limit in USD, as the Console shows it")
+    parser.add_argument(
+        "--as-of",
+        type=date.fromisoformat,
+        default=datetime.now(UTC).date(),
+        help="with --limit: the date the prices' age is counted to (default: today, UTC)",
+    )
     parser.add_argument("--runner-args", action="store_true")
     parser.add_argument("--calibration", action="store_true", help="an lc-correct calibration's preregistration")
     parser.add_argument("--claude-code-version", help="the image's Claude Code version (with --calibration or --rot)")
@@ -582,9 +635,7 @@ def main(argv: list[str]) -> int:
     )
     if args.limit is None:
         return 0
-    passed, line = check_limit(result["total_usd"], parameters, args.limit)
-    print(line, file=sys.stdout if passed else sys.stderr)
-    return 0 if passed else 1
+    return _report_preflight(result["total_usd"], parameters, args)
 
 
 if __name__ == "__main__":
