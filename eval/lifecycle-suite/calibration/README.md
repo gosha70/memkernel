@@ -431,6 +431,13 @@ block before each paid run. A weekly CI job, "Price watch", compares the publish
 `claude-sonnet-5-5` row with `eval/lifecycle-suite/prices/claude-sonnet-5-5.json`
 and fails when a price changes or the page's table can no longer be read;
 update that file and the blocks of upcoming paid runs when it does.
+
+After each paid run, put its estimate, its receipts' cost and its bill side by side (#216): read the billed amount
+in the Console (Usage), then run `python3 eval/lifecycle-suite/cost_check.py --preregistration BLOCK --receipts
+FILE... --billed USD` (add `--rot` for a context-rot block). It prints a table for the run's record, and exits 1
+when the receipts at the block's prices and the bill differ by more than 10 percent; then check the block's prices
+against the price page and the receipts' token counts against the raw streams. It exits 2 when an input cannot be
+read or the billed amount is not a positive number.
 The tasks, arms, runs per arm per task and model all come from the
 preregistration's parameter block; nothing else is typed. For an lc-correct
 block, it first refuses a missing or inconsistent analysis (`primary_treatments`,

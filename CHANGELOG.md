@@ -37,6 +37,13 @@ All notable changes to this project are documented here. The format follows
   `eval/lifecycle-suite/prices/claude-sonnet-5-5.json`. It exits 1 when a price changed, and 2 when the table or row
   can no longer be read. The `Price watch` workflow runs it every Monday, and on pull requests that change the watch.
   It is standard library only and needs no key.
+- **A paid run's estimate against its cost** (#216, change 3). `eval/lifecycle-suite/cost_check.py` puts three
+  amounts side by side, at the block's prices: the estimate, computed again from the block; the cost of the run's
+  receipts, tokens only and by the estimator's method; and the billed amount from the Console. It prints a table
+  for the run's record, and exits 1 when the receipts and the bill differ by more than 10 percent. A gap like that
+  means a wrong price or token count, such as Claude Code pricing cache reads at $0.20 per million tokens. On the
+  committed #170 calibration it gives $7.04 from the receipts against $7.04 billed, and +2.5 percent against the
+  estimate.
 
 - **`run.sh calibrate-rot` and `vm.sh calibrate-rot`** (#170, US11): the context-rot calibration, checked and run as
   the pilot is, from a committed `phase: calibration` parameter block. `estimate.py --rot` now takes the block's
