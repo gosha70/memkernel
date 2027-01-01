@@ -109,6 +109,95 @@ def test_missing_file_flags_missing_and_restored_file_clears(tmp_path: Path) -> 
     assert all(not c.needs_review for c in store.list_all({"parent_ref": ref}))
 
 
+STORE_WRITES = ("upsert", "delete", "update_metadata", "merge_tags")  # every write the store adapter offers
+
+
+class WriteFailedError(RuntimeError):
+    pass
+
+
+def _fail_after(store: ChromaVectorStore, monkeypatch: pytest.MonkeyPatch, writes: int) -> None:
+    """Let ``writes`` update_metadata calls through, then fail every later one: a pass cut off partway (#234)."""
+    original, done = store.update_metadata, [0]
+
+    def failing(ref_id: str, metadata: dict[str, Any]) -> None:
+        if done[0] >= writes:
+            raise WriteFailedError(ref_id)
+        done[0] += 1
+        original(ref_id, metadata)
+
+    monkeypatch.setattr(store, "update_metadata", failing)
+
+
+@pytest.mark.parametrize("clearing", [False, True], ids=["flagging", "clearing"])
+def test_a_pass_cut_off_partway_leaves_no_half_flagged_memory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clearing: bool
+) -> None:
+    """#234: a pass cut off after a chunk's write, before its canonical's, is finished by the next pass. The chunks
+    are written first and the canonical last, so a canonical's flag means its chunks carry it too."""
+    svc, store, _ = _build(tmp_path)
+    path = _write(tmp_path, "src/app.py", V1)
+    ref = svc.retain(V1, MemoryType.CODE, source="src/app.py")
+    chunks = [c.ref_id for c in store.list_all({"parent_ref": ref})]
+    assert len(chunks) == 2
+    path.write_text(V2, encoding="utf-8")
+    if clearing:
+        svc.revalidate()  # flagged in full first
+        path.write_text(V1, encoding="utf-8")
+    with monkeypatch.context() as patch:
+        _fail_after(store, patch, writes=1)  # one chunk written, then the pass fails
+        with pytest.raises(WriteFailedError):
+            svc.revalidate()
+    canonical = svc.get(ref, touch=False)
+    assert canonical is not None and canonical.needs_review is clearing  # the canonical, written last, as it was
+    cut = [store.get_by_id(c) for c in chunks]
+    assert sorted(bool(c and c.needs_review) for c in cut) == [False, True]  # one chunk written, the other not
+    svc.revalidate()
+    want = (False, "") if clearing else (True, "changed")
+    for record in [ref, *chunks]:
+        memory = store.get_by_id(record)
+        assert memory is not None and (memory.needs_review, memory.review_reason) == want, record
+
+
+@pytest.mark.parametrize("change", ["unchanged", "changed", "missing", "restored"])
+def test_a_second_revalidation_in_a_row_writes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    """#234: the server revalidates at every start, so a pass over a store the previous pass left current writes
+    nothing: no record is flagged again, and none is cleared again."""
+    svc, store, _ = _build(tmp_path)
+    code = _write(tmp_path, "src/app.py", V1)
+    cited = _write(tmp_path, "docs/adr.md", "use option A\n")
+    svc.retain(V1, MemoryType.CODE, source="src/app.py")
+    svc.retain("keep option A", MemoryType.DECISION, source="docs/adr.md")
+    if change == "changed":
+        code.write_text(V2, encoding="utf-8")
+        cited.write_text("use option B\n", encoding="utf-8")
+    elif change in ("missing", "restored"):
+        code.unlink()
+        cited.unlink()
+    if change == "restored":
+        svc.revalidate()  # flags both missing
+        _write(tmp_path, "src/app.py", V1)
+        _write(tmp_path, "docs/adr.md", "use option A\n")
+    first = svc.revalidate()
+    writes: list[str] = []
+    for name in STORE_WRITES:
+        original = getattr(store, name)
+
+        def spy(*args: Any, _name: str = name, _original: Any = original, **kwargs: Any) -> Any:
+            writes.append(_name)
+            return _original(*args, **kwargs)
+
+        monkeypatch.setattr(store, name, spy)
+    second = svc.revalidate()
+    assert writes == []
+    assert second["checked"] == 2  # both records were read and compared, not skipped
+    assert second["flagged"] == first["flagged"] and second["cleared"] == 0
+    expected = {"unchanged": 0, "changed": 2, "missing": 2, "restored": 0}[change]
+    assert len(second["flagged"]) == expected and first["cleared"] == (2 if change == "restored" else 0)
+
+
 def test_superseded_unsourced_and_chunk_records_are_skipped(tmp_path: Path) -> None:
     svc, _, _ = _build(tmp_path)
     path = _write(tmp_path, "src/app.py", V1)

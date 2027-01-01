@@ -267,6 +267,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **The MCP server revalidates at start, so a client without a session-start hook gets `needs_review`** (#234, found
+  by #207's contract test). Revalidation ran only from Claude Code's and Codex's session-start hook,
+  `consolidate(revalidate=true)` and `POST /revalidate`. So in a client with no such hook (Kiro, and so TOHA; Cursor
+  and Antigravity as shipped), a decision whose cited file changed or was gone kept `needs_review` false, and
+  `recall` returned it as live. The server now runs the same revalidation when it starts, in the background, and
+  `recall` returns its flags as it writes them. It never holds up the first request: on a 5,000-record store it took
+  about 0.4 s when nothing changed, but about 20 s when it had to flag 2,500 records. A failed pass is logged and
+  the server keeps serving. With a hook, both run and write the same flags, and the session-start block is
+  unchanged. A code memory's chunk records now get their flag before the memory itself, when flagging and when
+  clearing, so a pass cut short (shutdown waits at most 5 s for it) is finished by the next one; before, a
+  memory flagged ahead of its chunks was skipped by every later pass, and its chunks stayed unflagged.
 - **The context-rot report lists each invalid trial with its reason** (#170; specs/memkernel-0-20-context-rescue-evidence
   US3). The group tables gave only an `Invalid` count per slot. A new "Invalid trials" section lists each invalid
   receipt with its group, slot, chain, run, session, stage and reason, so a seeding that failed or did not match is
