@@ -147,8 +147,9 @@ Entry point modes (`run.sh`):
 - **`pilot`:** the #170 context-rot pilot (specs/memkernel-0-20-context-rescue-evidence plan-pilot.md), as its
   parameter block mounted at `/prereg/pilot-parameters.md` fixes it. Before the key is used, `estimate.py --rot`
   refuses a block that is not `phase: pilot`, lacks a field of `ROT_REQUIRED`, names an image other than this one's
-  `claude --version`, or names a spend limit other than the one entered; it then prices the pilot by G1's approved
-  method and refuses when the estimate plus 30 percent exceeds the limit. Then `preflight` and two runner
+  `claude --version`, or names a spend limit other than the one entered. It refuses stale prices as `measure` does
+  (#216: `prices_as_of` more than 7 days old, or no https `prices_source`). It then prices the pilot by G1's
+  approved method and refuses when the estimate plus 30 percent exceeds the limit. Then `preflight` and two runner
   invocations, each `--phase calibration --preregistration FILE` with the calibration's slots and `memkernel_05`
   on `/opt/rt-a` (`--runtime mk05=...`): the four measured groups (`informed_rot:with_effect`,
   `memkernel_05:with_effect`, `memkernel_05:effect_removed`) as `<run>-measured`, then `lc-rot-resume`
@@ -423,6 +424,29 @@ Before any paid session, `run.sh measure` computes the cost estimate with
 `estimate.py` from the committed calibration receipts at the preregistered
 prices, runs and allowance, and refuses when the limit you typed is not the
 preregistered one, or when the estimate plus 30 percent exceeds it (FR-016).
+It first refuses stale prices (#216): a block whose `prices_as_of` is more
+than 7 days before today (UTC) or after it, or that names no `prices_source`,
+the https page the prices were read from. So re-read the prices and update the
+block before each paid run. A weekly CI job, "Price watch", compares the published
+`claude-sonnet-5-5` row with `eval/lifecycle-suite/prices/claude-sonnet-5-5.json`
+and fails when a price changes or the page's table can no longer be read;
+update that file and the blocks of upcoming paid runs when it does.
+A block prices cache writes by duration (#216): `cache_write_5m` and
+`cache_write_1h`, beside `input`, `cache_read` and `output`, as receipts of
+schema version 5 record them. A block written before then names one
+`cache_write` price, read as the 5-minute rate, as its receipts' one
+cache-write count is read as 5-minute writes; such a block refuses to price
+1-hour writes, and `run.sh` refuses it before a paid run, so the block of an
+upcoming paid run names both rates.
+
+After each paid run, put its estimate, its receipts' cost and its bill side by side (#216): read the billed amount
+in the Console (Usage), then run `python3 eval/lifecycle-suite/cost_check.py --preregistration BLOCK --receipts
+FILE... --billed USD` (add `--rot` for a context-rot block). It prints a table for the run's record. The receipts
+give a range: their tokens only, which leave out the compaction calls the API billed, up to the estimator's method,
+which adds those calls' estimated input. A bill inside the range is a gap of 0; outside it, the gap is measured from
+the nearer end. It exits 1 when the bill is more than 10 percent outside the range; then check the block's prices
+against the price page and the receipts' token counts against the raw streams. It exits 2 when an input cannot be
+read, the block has no price for some of the receipts' tokens, or the billed amount is not a positive number.
 The tasks, arms, runs per arm per task and model all come from the
 preregistration's parameter block; nothing else is typed. For an lc-correct
 block, it first refuses a missing or inconsistent analysis (`primary_treatments`,

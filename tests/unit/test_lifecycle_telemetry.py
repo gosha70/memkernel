@@ -36,9 +36,10 @@ count_tokens = load("count_tokens")
 STANDIN = "memkernel_fixed_standin"
 STANDIN_ARMS = REPO_ROOT / "tests" / "fixtures" / "lc-rot" / "arms"
 MK05_COMMIT = "641a508a2289b2d20775e6d149a0bb47678d1621"
-FROZEN_SCHEMAS = {  # memkernel-0-20 US2: versions 2 and 3 never change
+FROZEN_SCHEMAS = {  # memkernel-0-20 US2: versions 2 and 3 never change; nor 4 (#216, change 4), as it was at 864f893
     "receipt.schema.v2.json": "0975a340643a20fd2018be65c1d1f6714c25f9a2a8b4817f55be191eca6dbeca",
     "receipt.schema.v3.json": "3940307572d940308869554072465c825948d4140f43c0efa2d63456f1547bc3",
+    "receipt.schema.v4.json": "b0e6b10dd40c54c4f60a9086956a111f0caae269193214128fcf21cb723bb762",
 }
 LC_CORRECT_RUN = SUITE_DIR / "results" / "measured-20261219T031351Z"
 V05_RUN = SUITE_DIR / "results" / "measured-20261027T002737Z"
@@ -157,7 +158,7 @@ def test_session_start_comes_from_the_stream_and_the_other_hooks_from_the_ledger
     assert [(e["event"], e["from"]) for e in kept] == [("SessionStart", "ledger"), ("PreCompact", "ledger")]
 
 
-# ── schema 4, the frozen versions and the stand-in rule ───────
+# ── schemas 4 and 5, the frozen versions and the stand-in rule ───────
 
 
 def _v4(**overrides: Any) -> dict[str, Any]:
@@ -176,8 +177,16 @@ def _v4(**overrides: Any) -> dict[str, Any]:
     return receipt
 
 
+def _v5(**overrides: Any) -> dict[str, Any]:
+    """A version-5 receipt: _v4's, with cache writes by duration (#216, change 4)."""
+    receipt = _v4(schema_version=5)
+    receipt["tokens"] = records.token_counts(receipt)
+    receipt.update(overrides)
+    return receipt
+
+
 @pytest.mark.parametrize(("name", "digest"), sorted(FROZEN_SCHEMAS.items()))
-def test_schema_versions_2_and_3_are_frozen(name: str, digest: str) -> None:
+def test_schema_versions_2_3_and_4_are_frozen(name: str, digest: str) -> None:
     assert hashlib.sha256((SUITE_DIR / name).read_bytes()).hexdigest() == digest
 
 
@@ -202,24 +211,42 @@ def test_the_reader_accepts_each_version_only_for_its_phases_and_groups() -> Non
     assert records.validate_report_receipt(v3) == []
     assert any("not in" in e for e in records.validate_report_receipt({**v3, "group": "lc-rot-compact"}))
     assert records.validate_report_receipt(_v4(group="lc-rot-compact")) == []
-    assert "not one of [2, 3, 4]" in records.validate_report_receipt({**v3, "schema_version": 5})[0]
+    assert records.validate_report_receipt(_v5(group="lc-rot-compact")) == []
+    assert any("cache_write" in e for e in records.validate_report_receipt(_v4(tokens=_v5()["tokens"])))
+    assert any("cache_write" in e for e in records.validate_report_receipt(_v5(tokens=_v4()["tokens"])))
+    assert "not one of [2, 3, 4, 5]" in records.validate_report_receipt({**v3, "schema_version": 6})[0]
 
 
-def test_the_runner_writes_version_4_only() -> None:
-    assert records.SCHEMA_VERSION == 4
-    assert records.validate_receipt(_v4()) == []
+def test_the_runner_writes_version_5_only() -> None:
+    assert records.SCHEMA_VERSION == 5
+    assert records.validate_receipt(_v5()) == []
     v3 = json.loads((LC_CORRECT_RUN / "receipts.jsonl").read_text().splitlines()[0])
-    assert any("not in [4]" in e for e in records.validate_receipt(v3))
+    assert any("not in [5]" in e for e in records.validate_receipt(v3))
+    assert any("not in [5]" in e for e in records.validate_receipt(_v4()))
+
+
+def test_every_committed_receipt_reads_its_one_cache_write_as_5_minute_writes() -> None:
+    """#216, change 4: a committed receipt before version 5 has its one cache_write count read as 5-minute writes, and
+    a version-5 receipt is read as it is; no token is gained or lost."""
+    files = sorted(p for p in SUITE_DIR.rglob("receipts*.jsonl") if "fixtures" not in p.parts)
+    for path in files:
+        for receipt in records.read_receipts(path):
+            counts, tokens = records.token_counts(receipt), receipt["tokens"]
+            if receipt["schema_version"] < 5:
+                assert counts["cache_write_5m"] == tokens["cache_write"] and counts["cache_write_1h"] == 0
+            else:
+                assert counts == tokens
+            assert sum(counts.values()) == sum(tokens.values()), (path.name, receipt["chain_id"])
 
 
 def test_a_test_only_receipt_validates_only_as_a_demo_receipt_and_no_report_accepts_it() -> None:
-    standin = _v4(arm=STANDIN, test_only=True, phase="demo")
+    standin = _v5(arm=STANDIN, test_only=True, phase="demo")
     assert records.validate_receipt(standin) == []
     assert any("not in ['demo']" in e for e in records.validate_receipt({**standin, "phase": "measured"}))
     assert any("not in ['demo']" in e for e in records.validate_receipt({**standin, "phase": "calibration"}))
     assert any("not in" in e for e in records.validate_receipt({**standin, "arm": "memkernel"}))
     assert any("not in" in e for e in records.validate_receipt({**standin, "test_only": False}))  # arm not listed
-    assert any(STANDIN in e for e in records.validate_receipt(_v4(test_only=True, arm="memkernel", phase="demo")))
+    assert any(STANDIN in e for e in records.validate_receipt(_v5(test_only=True, arm="memkernel", phase="demo")))
     assert "no report accepts" in records.validate_report_receipt(standin)[0]
 
 

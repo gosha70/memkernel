@@ -15,12 +15,18 @@ import re
 import shutil
 import subprocess
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from tests.unit._lifecycle_suite import SUITE_DIR, load
+
+# A paid run's prices must have been read within the last week (estimate.PRICES_MAX_AGE_DAYS, #216), so the blocks
+# these tests build carry today's date (UTC, as estimate.py counts it) and the price page they were read from.
+PRICES_TODAY = datetime.now(UTC).date().isoformat()
+PRICE_PAGE = "https://platform.claude.com/docs/en/about-claude/pricing"
 
 pytestmark = [
     pytest.mark.unit,
@@ -239,8 +245,9 @@ def _measure_setup(tmp_path: Path, *, preregistered_limit: float = 150, runs: in
         "tasks": tasks,
         "arms": ["bare", "placebo", "protocol", "claude_md", "fs_grep", "memkernel", "wiki_studio"],
         "runs_per_arm_per_task": runs,
-        "prices_usd_per_mtok": {"input": 2.0, "cache_write": 2.5, "cache_read": 0.1, "output": 10.0},
-        "prices_as_of": "2026-10-15",
+        "prices_usd_per_mtok": PILOT_PRICES,
+        "prices_as_of": PRICES_TODAY,
+        "prices_source": PRICE_PAGE,
         "invalid_allowance": 0.2,
         "calibration_receipts": CALIBRATION_RECEIPTS,
         "spend_limit_usd": preregistered_limit,
@@ -548,7 +555,8 @@ def test_an_lc_correct_measured_run_is_priced_and_run_as_preregistered(tmp_path:
 # ── run.sh pilot: the #170 context-rot pilot (plan-pilot.md PR C, US7) ──
 
 PILOT_TASKS = sorted(p.name for p in (SUITE_DIR / "tasks").iterdir() if p.name.startswith("lc-rot-"))
-PILOT_PRICES = {"input": 2.0, "cache_write": 2.5, "cache_read": 0.1, "output": 10.0}  # 0.5's, as a stand-in
+# 0.5's, as a stand-in, with cache writes by duration, as a paid run's block names them (#216, change 4)
+PILOT_PRICES = {"input": 2.0, "cache_write_5m": 2.5, "cache_write_1h": 4.0, "cache_read": 0.1, "output": 10.0}
 PROXY_RECEIPTS = "eval/lifecycle-suite/results/measured-20261027T002737Z/receipts.jsonl"  # estimate's pilot proxy
 MK05_ROOT = "/opt/rt-a"
 
@@ -577,7 +585,8 @@ def _pilot_setup(tmp_path: Path, *, limit: float = 100, **changes: Any) -> dict[
         "tasks": PILOT_TASKS,
         "runs_per_slot_per_task": 2,
         "prices_usd_per_mtok": PILOT_PRICES,
-        "prices_as_of": "2026-10-26",
+        "prices_as_of": PRICES_TODAY,
+        "prices_source": PRICE_PAGE,
         "invalid_allowance": 0.2,
         "spend_limit_usd": limit,
     }
@@ -751,7 +760,8 @@ def _rot_calibration_setup(tmp_path: Path, *, limit: float = 25, **changes: Any)
         "tasks": CALIBRATION_TASKS,
         "runs_per_slot_per_task": 3,
         "prices_usd_per_mtok": PILOT_PRICES,
-        "prices_as_of": "2026-12-26",
+        "prices_as_of": PRICES_TODAY,
+        "prices_source": PRICE_PAGE,
         "invalid_allowance": 0.2,
         "spend_limit_usd": limit,
         "pilot_receipts": PILOT_RECEIPTS,
