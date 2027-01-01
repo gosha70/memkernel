@@ -245,7 +245,7 @@ def _measure_setup(tmp_path: Path, *, preregistered_limit: float = 150, runs: in
         "tasks": tasks,
         "arms": ["bare", "placebo", "protocol", "claude_md", "fs_grep", "memkernel", "wiki_studio"],
         "runs_per_arm_per_task": runs,
-        "prices_usd_per_mtok": {"input": 2.0, "cache_write": 2.5, "cache_read": 0.1, "output": 10.0},
+        "prices_usd_per_mtok": PILOT_PRICES,
         "prices_as_of": PRICES_TODAY,
         "prices_source": PRICE_PAGE,
         "invalid_allowance": 0.2,
@@ -555,7 +555,8 @@ def test_an_lc_correct_measured_run_is_priced_and_run_as_preregistered(tmp_path:
 # ── run.sh pilot: the #170 context-rot pilot (plan-pilot.md PR C, US7) ──
 
 PILOT_TASKS = sorted(p.name for p in (SUITE_DIR / "tasks").iterdir() if p.name.startswith("lc-rot-"))
-PILOT_PRICES = {"input": 2.0, "cache_write": 2.5, "cache_read": 0.1, "output": 10.0}  # 0.5's, as a stand-in
+# 0.5's, as a stand-in, with cache writes by duration, as a paid run's block names them (#216, change 4)
+PILOT_PRICES = {"input": 2.0, "cache_write_5m": 2.5, "cache_write_1h": 4.0, "cache_read": 0.1, "output": 10.0}
 PROXY_RECEIPTS = "eval/lifecycle-suite/results/measured-20261027T002737Z/receipts.jsonl"  # estimate's pilot proxy
 MK05_ROOT = "/opt/rt-a"
 

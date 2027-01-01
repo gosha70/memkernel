@@ -11,7 +11,9 @@ tasks, arms and runs, at the preregistered prices, plus the preregistered allowa
                                                         estimate plus PREFLIGHT_MARGIN exceeds the limit, when the
                                                         limit is not the preregistered one, or when the prices are
                                                         stale (#216: prices_as_of over PRICES_MAX_AGE_DAYS before
-                                                        --as-of, default today, or no https prices_source)
+                                                        --as-of, default today, or no https prices_source), or when
+                                                        the block names one cache_write price instead of
+                                                        cache_write_5m and cache_write_1h (#216, change 4)
     estimate.py --preregistration FILE --runner-args   print the runner's --task/--arm/--runs/--model arguments; an
                                                         lc-correct preregistration must also hold a complete analysis
 
@@ -44,14 +46,16 @@ from pathlib import Path
 from typing import Any
 
 import rot
-from records import read_receipts
+from records import LEGACY_CACHE_WRITE, TOKEN_CLASSES, read_receipts, token_counts
 
 SUITE_DIR = Path(__file__).resolve().parent
 REPO_DIR = SUITE_DIR.parent.parent
 PREFLIGHT_MARGIN = 0.30  # FR-016: preflight refuses when the estimate plus 30 percent exceeds the spend limit
 GROUPS = ("lc-retain", "lc-reval", "lc-wiki", "lc-compact")
-TOKEN_CLASSES = ("input", "cache_write", "cache_read", "output")
 PER_TOKEN = 1_000_000  # prices are USD per million tokens
+# #216 (4): a block prices each TOKEN_CLASSES class, cache writes by duration. A block written before then names one
+# LEGACY_CACHE_WRITE price, the 5-minute rate, and no 1-hour rate: it can price only receipts without 1-hour writes.
+LEGACY_PRICE_CLASSES = ("input", LEGACY_CACHE_WRITE, "cache_read", "output")
 # #216 (1): before a paid run, the block's prices must have been read within the last PRICES_MAX_AGE_DAYS days,
 # from the https page PRICES_SOURCE names, so prices are re-read before every paid run.
 PRICES_MAX_AGE_DAYS = 7
@@ -134,9 +138,14 @@ def _check_numbers(parameters: dict[str, Any], runs_key: str = "runs_per_arm_per
     prices = parameters["prices_usd_per_mtok"]
     bad = [] if isinstance(prices, dict) else ["prices_usd_per_mtok"]
     if isinstance(prices, dict):
-        bad += [
-            f"prices_usd_per_mtok.{cls}" for cls in TOKEN_CLASSES if not (_number(prices.get(cls)) and prices[cls] > 0)
-        ]
+        classes = LEGACY_PRICE_CLASSES if LEGACY_CACHE_WRITE in prices else TOKEN_CLASSES
+        unknown = sorted(key for key in prices if key not in classes)
+        if unknown:  # such as a 1-hour rate beside the one LEGACY_CACHE_WRITE rate: one form or the other
+            raise ValueError(
+                f"the preregistration's prices_usd_per_mtok names {', '.join(unknown)}: it prices either "
+                f"{', '.join(TOKEN_CLASSES)} or, as before #216's change 4, {', '.join(LEGACY_PRICE_CLASSES)}"
+            )
+        bad += [f"prices_usd_per_mtok.{cls}" for cls in classes if not (_number(prices.get(cls)) and prices[cls] > 0)]
     runs = parameters[runs_key]
     if not (isinstance(runs, int) and not isinstance(runs, bool) and runs > 0):
         bad.append(runs_key)
@@ -244,6 +253,29 @@ def arm_groups(arm: str, suite: Path = SUITE_DIR) -> tuple[str, ...]:
     return tuple(config.get("groups", [])) or GROUPS
 
 
+def rates(prices: dict[str, Any]) -> dict[str, float]:
+    """Prices by TOKEN_CLASSES class, in either form: one LEGACY_CACHE_WRITE price is the 5-minute rate."""
+    return {("cache_write_5m" if k == LEGACY_CACHE_WRITE else k): float(v) for k, v in prices.items()}
+
+
+def block_prices(parameters: dict[str, Any]) -> dict[str, float]:
+    """The block's prices by TOKEN_CLASSES class (rates)."""
+    return rates(parameters["prices_usd_per_mtok"])
+
+
+def priced_tokens(receipt: dict[str, Any], prices: dict[str, Any]) -> float:
+    """A receipt's tokens at ``prices`` (either form, see rates), each class at its own rate, in USD times PER_TOKEN.
+    Refuses a class with tokens and no price, such as 1-hour cache writes priced by a block without a 1-hour rate."""
+    counts, per_class = token_counts(receipt), rates(prices)
+    unpriced = [cls for cls in TOKEN_CLASSES if counts[cls] and cls not in per_class]
+    if unpriced:
+        raise ValueError(
+            f"a receipt holds {', '.join(f'{counts[cls]} {cls}' for cls in unpriced)} tokens, and the prices name "
+            f"no {', '.join(unpriced)} price"
+        )
+    return sum(counts[cls] * per_class.get(cls, 0.0) for cls in TOKEN_CLASSES)
+
+
 def _priced_chains(
     receipts: list[dict[str, Any]], prices: dict[str, float]
 ) -> dict[tuple[str, str], tuple[str, str, float]]:
@@ -252,8 +284,7 @@ def _priced_chains(
     labels: dict[tuple[str, str], tuple[str, str]] = {}
     for r in receipts:
         key = (r["run_id"], r["chain_id"])
-        tokens = sum(r["tokens"][cls] * prices[cls] for cls in TOKEN_CLASSES)
-        chains[key] += (tokens + r["compaction_tokens_estimate"] * prices["input"]) / PER_TOKEN
+        chains[key] += (priced_tokens(r, prices) + r["compaction_tokens_estimate"] * prices["input"]) / PER_TOKEN
         labels[key] = (r["group"], r["arm"])
     return {key: (*labels[key], chains[key]) for key in sorted(chains)}
 
@@ -269,7 +300,7 @@ def chain_costs(receipts: list[dict[str, Any]], prices: dict[str, float]) -> dic
 def _correct_estimate(parameters: dict[str, Any], receipts: list[dict[str, Any]]) -> dict[str, Any]:
     """An lc-correct measured run priced by the approved method: each arm's mean cost per CORRECT_COST_GROUP
     chain (its proxy's, for the governed arms), times the preregistered tasks and runs."""
-    prices = {k: float(v) for k, v in parameters["prices_usd_per_mtok"].items()}
+    prices = block_prices(parameters)
     by_arm: dict[str, list[float]] = defaultdict(list)
     for group, arm, cost in _priced_chains(receipts, prices).values():
         if group == CORRECT_COST_GROUP:
@@ -294,7 +325,7 @@ def _correct_estimate(parameters: dict[str, Any], receipts: list[dict[str, Any]]
 def estimate(parameters: dict[str, Any], receipts: list[dict[str, Any]], suite: Path = SUITE_DIR) -> dict[str, Any]:
     if parameters["tasks"] and all(str(task).startswith(CORRECT_GROUP + "-") for task in parameters["tasks"]):
         return _correct_estimate(parameters, receipts)
-    costs = chain_costs(receipts, {k: float(v) for k, v in parameters["prices_usd_per_mtok"].items()})
+    costs = chain_costs(receipts, block_prices(parameters))
     runs = int(parameters["runs_per_arm_per_task"])
     chains: dict[str, int] = defaultdict(int)
     for task in parameters["tasks"]:
@@ -399,7 +430,7 @@ def rot_estimate(parameters: dict[str, Any], receipts: list[dict[str, Any]]) -> 
     complete pilot mean, else (an arm the pilot did not run, or no full-length chain) the group's largest complete
     mean, else the largest across groups, else refuse. Then the invalid-trial allowance; the preflight margin is the
     limit check's."""
-    prices = {k: float(v) for k, v in parameters["prices_usd_per_mtok"].items()}
+    prices = block_prices(parameters)
     phase, runs = parameters["phase"], int(parameters["runs_per_slot_per_task"])
     tasks: dict[str, int] = defaultdict(int)
     for task in parameters["tasks"]:
@@ -466,11 +497,26 @@ def check_prices_fresh(parameters: dict[str, Any], today: date) -> tuple[bool, s
     return True, f"estimate: prices of {read_on}, {age} day(s) old, from {source}"
 
 
+def check_prices_by_duration(parameters: dict[str, Any]) -> tuple[bool, str]:
+    """#216 (4): a paid run's block prices both cache-write durations. A block with one LEGACY_CACHE_WRITE price, as
+    every block before change 4 has, is still priced as before, but never starts a paid run."""
+    if LEGACY_CACHE_WRITE in parameters["prices_usd_per_mtok"]:
+        return False, (
+            f"estimate: the block names one {LEGACY_CACHE_WRITE} price; a paid run's block names cache_write_5m and "
+            "cache_write_1h, each from the price page; refusing"
+        )
+    return True, ""
+
+
 def preflight(total: float, parameters: dict[str, Any], limit: float, today: date) -> tuple[bool, list[str]]:
-    """Every check before the key: the prices are fresh (#216), then the spend limit (FR-016)."""
+    """Every check before the key: the prices are fresh (#216), price both cache-write durations (#216, change 4),
+    then the spend limit (FR-016)."""
     fresh, line = check_prices_fresh(parameters, today)
     if not fresh:
         return False, [line]
+    by_duration, duration_line = check_prices_by_duration(parameters)
+    if not by_duration:
+        return False, [line, duration_line]
     passed, limit_line = check_limit(total, parameters, limit)
     return passed, [line, limit_line]
 

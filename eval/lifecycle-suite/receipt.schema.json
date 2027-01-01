@@ -1,5 +1,5 @@
 {
-  "$comment": "memkernel lifecycle suite receipt, version 4 (specs/memkernel-0-20-context-rescue-evidence US2): one per session, or one pre-session failure receipt (stage seed). Validated by records.validate_receipt (stdlib subset of JSON Schema: type, required, enum, minimum, properties, items, additionalProperties). Versions 2 and 3 are frozen in receipt.schema.v2.json and receipt.schema.v3.json and never edited. testArms lists the test-only arms: their receipts validate only with test_only true and phase demo, every other receipt needs test_only false and an arm from the arm enum, and no report accepts a test-only receipt (records.validate_report_receipt).",
+  "$comment": "memkernel lifecycle suite receipt, version 5 (#216, change 4: tokens records cache writes by duration, cache_write_5m and cache_write_1h, in place of version 4's one cache_write count, and no token count below 0; otherwise as version 4, specs/memkernel-0-20-context-rescue-evidence US2): one per session, or one pre-session failure receipt (stage seed). Validated by records.validate_receipt (stdlib subset of JSON Schema: type, required, enum, minimum, properties, items, additionalProperties). Versions 2, 3 and 4 are frozen in receipt.schema.v2.json, receipt.schema.v3.json and receipt.schema.v4.json and never edited. testArms lists the test-only arms: their receipts validate only with test_only true and phase demo, every other receipt needs test_only false and an arm from the arm enum, and no report accepts a test-only receipt (records.validate_report_receipt).",
   "title": "LifecycleReceipt",
   "type": "object",
   "additionalProperties": false,
@@ -47,7 +47,7 @@
     "schema_version": {
       "type": "integer",
       "enum": [
-        4
+        5
       ]
     },
     "run_id": {
@@ -288,22 +288,31 @@
       "additionalProperties": false,
       "required": [
         "input",
-        "cache_write",
+        "cache_write_5m",
+        "cache_write_1h",
         "cache_read",
         "output"
       ],
       "properties": {
         "input": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 0
         },
-        "cache_write": {
-          "type": "integer"
+        "cache_write_5m": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cache_write_1h": {
+          "type": "integer",
+          "minimum": 0
         },
         "cache_read": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 0
         },
         "output": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 0
         }
       }
     },

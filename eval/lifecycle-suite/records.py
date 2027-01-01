@@ -22,18 +22,24 @@ SCHEMA_PATH = Path(__file__).with_name("receipt.schema.json")  # the current ver
 SCHEMA_PATHS = {
     2: Path(__file__).with_name("receipt.schema.v2.json"),  # calibration only, the 0.5 groups
     3: Path(__file__).with_name("receipt.schema.v3.json"),  # any phase, the 0.5 groups and lc-correct
-    4: SCHEMA_PATH,  # any phase, every group; required for the rot groups
+    4: Path(__file__).with_name("receipt.schema.v4.json"),  # any phase, every group; one cache_write count
+    5: SCHEMA_PATH,  # any phase, every group; cache writes by duration (#216, change 4)
 }
 # The API refused the run's key: a failure of the environment at any step, never of the arm (FR-015a (c)).
 AUTHENTICATION_STATUSES = (401, 403)
 AUTHENTICATION_ERROR = "authentication_failed"
-SCHEMA_VERSION = 4  # 3: api_errors (FR-018, amended 2026-10-24); 4: hook telemetry and the rot fields (memkernel-0-20)
+SCHEMA_VERSION = 5  # 3: api_errors (FR-018, amended 2026-10-24); 4: hook telemetry and the rot fields (memkernel-0-20);
+# 5: cache writes by duration (#216, change 4)
 # Committed calibration receipts predate api_errors: the report reads them in its calibration section only.
 CALIBRATION_ONLY_SCHEMA_VERSION = 2
 API_FAILURE_SUBTYPE = "success"  # the result subtype the CLI gives a turn the API failed
 NO_ERROR_KEY = "none"  # api_errors key of an error event that carries neither a status nor an error value
 MEMKERNEL_TOOL_PREFIX = "mcp__memkernel__"
 CONNECTED_STATUSES = frozenset({"connected", "ready"})
+# A receipt's token classes (#216, change 4): from schema 5, cache writes by duration, each priced at its own rate.
+# Schemas 2 to 4 hold one LEGACY_CACHE_WRITE count instead, read as 5-minute writes (token_counts).
+TOKEN_CLASSES = ("input", "cache_write_5m", "cache_write_1h", "cache_read", "output")
+LEGACY_CACHE_WRITE = "cache_write"
 
 
 def utc_now() -> str:
@@ -67,7 +73,7 @@ class StreamSummary:
     tool_results: dict[str, str] = field(default_factory=dict)
     compactions: list[str] = field(default_factory=list)
     result_texts: list[str] = field(default_factory=list)
-    tokens: dict[str, int] = field(default_factory=lambda: {"input": 0, "cache_write": 0, "cache_read": 0, "output": 0})
+    tokens: dict[str, int] = field(default_factory=lambda: dict.fromkeys(TOKEN_CLASSES, 0))
     # compact_boundary.pre_tokens summed: an estimate of the compaction calls' input only, which the /compact
     # step's own result reports as 0; never added into ``tokens``
     compaction_tokens_estimate: int = 0
@@ -158,10 +164,25 @@ def summarise(lines: list[dict[str, Any]], into: StreamSummary | None = None) ->
             summary.result_texts.append(str(event.get("result") or ""))
             usage = event.get("usage") or {}
             summary.tokens["input"] += int(usage.get("input_tokens", 0) or 0)
-            summary.tokens["cache_write"] += int(usage.get("cache_creation_input_tokens", 0) or 0)
+            # cache_creation_input_tokens is every cache write the API billed: usage.cache_creation names the 1-hour
+            # ones, and the rest are 5-minute writes (all of them when it is missing or empty), so none is dropped
+            written = int(usage.get("cache_creation_input_tokens", 0) or 0)
+            by_duration = usage.get("cache_creation")
+            hour = int(by_duration.get("ephemeral_1h_input_tokens", 0) or 0) if isinstance(by_duration, dict) else 0
+            summary.tokens["cache_write_1h"] += hour
+            summary.tokens["cache_write_5m"] += written - hour
             summary.tokens["cache_read"] += int(usage.get("cache_read_input_tokens", 0) or 0)
             summary.tokens["output"] += int(usage.get("output_tokens", 0) or 0)
     return summary
+
+
+def token_counts(receipt: dict[str, Any]) -> dict[str, int]:
+    """A receipt's tokens by TOKEN_CLASSES, at any schema version: an earlier receipt's one LEGACY_CACHE_WRITE count
+    is all 5-minute writes, priced at the 5-minute rate (#216, change 4)."""
+    tokens = receipt["tokens"]
+    if LEGACY_CACHE_WRITE in tokens:
+        tokens = {**tokens, "cache_write_5m": tokens[LEGACY_CACHE_WRITE], "cache_write_1h": 0}
+    return {cls: int(tokens[cls]) for cls in TOKEN_CLASSES}
 
 
 def tool_counts(summary: StreamSummary) -> dict[str, int]:
@@ -279,7 +300,7 @@ def calibration_only_schema() -> dict[str, Any]:
 
 def validate_report_receipt(receipt: dict[str, Any]) -> list[str]:
     """What a report accepts (FR-018; memkernel-0-20 US2): each receipt against the frozen schema of its own version
-    (2: calibration only, the 0.5 groups; 3: the 0.5 groups and lc-correct; 4: every group), and never a test-only
+    (2: calibration only, the 0.5 groups; 3: the 0.5 groups and lc-correct; 4 and 5: every group), and never a test-only
     receipt, so a test arm's run is never read as evidence."""
     version = receipt.get("schema_version")
     if version not in SCHEMA_PATHS:

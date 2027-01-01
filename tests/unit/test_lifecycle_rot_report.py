@@ -31,7 +31,7 @@ rot = load("rot")
 FIXED, BASE, INFORMED = "memkernel_fixed", "memkernel_05", "informed_rot"
 WE, ER = "with_effect", "effect_removed"
 PRICES_2026_10_26 = {"input": 2.0, "cache_write": 2.5, "cache_read": 0.1, "output": 10.0}  # 0.5's preregistration
-UNIT_PRICES = {"input": 1.0, "cache_write": 1.0, "cache_read": 1.0, "output": 1.0}
+UNIT_PRICES = {"input": 1.0, "cache_write_5m": 1.0, "cache_write_1h": 1.0, "cache_read": 1.0, "output": 1.0}
 
 
 def _block(**fields: Any) -> str:
@@ -242,6 +242,39 @@ def test_stale_prices_refuse_the_preflight_before_the_limit_is_checked(tmp_path:
     assert code == 1
     assert "the prices of 2026-12-22 are 24 days old, more than 7; re-read them from https://" in err
     assert "spend limit" not in err
+
+
+def test_a_paid_runs_block_must_price_both_cache_write_durations(tmp_path: Path) -> None:
+    """#216, change 4, through the CLI: a block with one cache_write price, as every block before change 4 has, is
+    priced as before without --limit, and refused with it, before the limit is checked; a block naming one duration
+    only is refused when it loads."""
+    (tmp_path / "pilot.jsonl").write_text("".join(json.dumps(r) + "\n" for r in _complete_pilot()))
+    one_rate = {"input": 1.0, "cache_write": 1.0, "cache_read": 1.0, "output": 1.0}
+    params = _rot_params("calibration", ["lc-rot-compact-a"], runs_per_slot_per_task=1, spend_limit_usd=1)
+    block = tmp_path / "block.md"
+
+    def cli(*extra: str) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = estimate.main(["--rot", "--preregistration", str(block), "--repo", str(tmp_path), *extra])
+        return code, out.getvalue(), err.getvalue()
+
+    block.write_text(_block(**params))
+    code, out, _ = cli("--as-of", "2026-12-22", "--limit", "1")
+    assert code == 0 and "the calibration: $0.72" in out  # both durations named: the preflight passes
+    block.write_text(_block(**{**params, "prices_usd_per_mtok": one_rate}))
+    code, out, _ = cli("--as-of", "2026-12-22")
+    assert code == 0 and "the calibration: $0.72" in out  # the same estimate: one rate is the 5-minute rate
+    code, _, err = cli("--as-of", "2026-12-22", "--limit", "1")
+    assert code == 1
+    assert (
+        "estimate: the block names one cache_write price; a paid run's block names cache_write_5m and cache_write_1h, "
+        "each from the price page; refusing"
+    ) in err
+    assert "spend limit" not in err
+    block.write_text(_block(**{**params, "prices_usd_per_mtok": {**UNIT_PRICES, "cache_write_1h": None}}))
+    code, _, err = cli("--as-of", "2026-12-22")
+    assert code != 0 and "prices_usd_per_mtok.cache_write_1h" in err
 
 
 def test_the_rot_cli_reads_the_pilot_receipts_files_in_their_listed_order(tmp_path: Path) -> None:
