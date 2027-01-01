@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import logging
 import sys
+import threading
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -29,6 +30,10 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 SESSION_START_COMMAND = "session-start"  # #107 FR-003
+STARTUP_REVALIDATION_THREAD = "memkernel-revalidate-at-start"  # #234
+# How long shutdown waits for a revalidation still running (#234). It is a daemon thread and each flag is one write,
+# so a pass cut short leaves every flag it wrote correct; the next start revalidates again.
+STARTUP_REVALIDATION_JOIN_SECONDS = 5.0
 
 # The HTTP transport's Host/Origin check (#148): which binds are loopback, and which listen on every interface.
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
@@ -69,16 +74,54 @@ def create_server(
     async def lifespan(server: MCPServer[MemKernelContext]) -> AsyncIterator[MemKernelContext]:
         memory_service = build_service(settings=resolved_settings, embedding=captured_embedding)
         running.context = MemKernelContext(memory_service=memory_service, settings=resolved_settings)
+        revalidation = _start_revalidation(memory_service)
         try:
             yield running.context
         finally:
             running.context = None
+            revalidation.join(STARTUP_REVALIDATION_JOIN_SECONDS)
+            if revalidation.is_alive():
+                logger.info("memkernel: revalidation at start still running at shutdown; it stops with the process")
 
     server: MCPServer[MemKernelContext] = MCPServer("MemKernel", lifespan=lifespan)
     register_memory_tools(server)
     register_wiki_tools(server)
     _register_health_resource(server, running)
     return server
+
+
+def _start_revalidation(memory_service: MemoryService) -> threading.Thread:
+    """Revalidate the store in the background as the server starts serving (#234).
+
+    A client with no session-start hook (Kiro, and so TOHA; Cursor and Antigravity as shipped) never reaches
+    ``revalidate()`` otherwise, so a decision whose cited file changed or is gone keeps ``needs_review`` false. The
+    pass takes about 0.4 s on a 5,000-record store when nothing changed, but about 20 s when it must flag 2,500
+    records, so it never holds up the first request: recall returns the flags as the pass writes them. Its writes
+    touch only the review keys (``update_metadata`` sends only the keys it is given), so a request writing other
+    keys of the same record at the same time, such as an access, is kept. With Claude Code's hook, both run; each
+    writes the same flags, and the hook's block lists every flagged record either way.
+    """
+    thread = threading.Thread(
+        target=_revalidate_at_start, args=(memory_service,), name=STARTUP_REVALIDATION_THREAD, daemon=True
+    )
+    thread.start()
+    return thread
+
+
+def _revalidate_at_start(memory_service: MemoryService) -> None:
+    try:
+        report = memory_service.revalidate()
+    except Exception:  # a failed pass must never stop the server: it serves, as without it
+        logger.warning("memkernel: revalidation at start failed; flags stay as they were", exc_info=True)
+        return
+    logger.info(  # outside the try: a logging error is never reported as a failed pass
+        "memkernel: revalidated %d memories at start: %d changed, %d missing, %d cleared, %d unknown",
+        report["checked"],
+        report["changed"],
+        report["missing"],
+        report["cleared"],
+        report["unknown"],
+    )
 
 
 def run_server(server: MCPServer[MemKernelContext], settings: MemKernelSettings) -> None:

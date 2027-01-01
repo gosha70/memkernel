@@ -31,6 +31,8 @@ Copy `settings/mcp.json`, then edit two values:
   set to the workspace. Kiro expands `${HOME}` and other environment variables in `env`.
 - `MEMKERNEL_PROJECT_ROOT`: the absolute workspace path. Code-memory sources resolve under it
   and revalidation reads nothing outside it; the IDE does not start the server from the workspace.
+  Kiro's hooks run no revalidation, so the server revalidates when it starts: after a cited file
+  changes, `recall` marks the decision `needs_review` once the server has restarted.
 
 `autoApprove` lists the tools Kiro may call without a prompt. The template approves
 `recall`, `get`, `ask`, `retain` and `consolidate`; `forget`, `promote`, `wiki_export` and
