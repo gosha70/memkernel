@@ -112,7 +112,8 @@ def test_summary_and_diagnostics_are_counts_with_denominators(tmp_path: Path) ->
     summary = records.summarise(_stream(tmp_path))
     assert summary.init_seen and summary.mcp_status == {"memkernel": "connected"}
     assert summary.compactions == ["2026-10-16T10:00:04.000Z"]
-    assert summary.tokens == {"input": 100, "cache_write": 20, "cache_read": 300, "output": 7}
+    # a result without usage.cache_creation: every cache write is a 5-minute write (#216, change 4)
+    assert summary.tokens == {"input": 100, "cache_write_5m": 20, "cache_write_1h": 0, "cache_read": 300, "output": 7}
     assert records.tool_counts(summary)["Read"] == 1
 
     hooks = [
@@ -179,38 +180,45 @@ V4_FIELDS: dict[str, Any] = {  # memkernel-0-20 US2: what version 4 adds to a se
 }
 
 
-def _receipt_v4(**overrides: Any) -> dict[str, Any]:
-    """A receipt at the version the runner writes now (4); ``_receipt`` stays a version-3 receipt, as published."""
-    receipt = _receipt(schema_version=4, **V4_FIELDS)
+V5_TOKENS = {"input": 1, "cache_write_5m": 0, "cache_write_1h": 0, "cache_read": 0, "output": 1}  # #216, change 4
+
+
+def _receipt_v5(**overrides: Any) -> dict[str, Any]:
+    """A receipt at the version the runner writes now (5); ``_receipt`` stays a version-3 receipt, as published."""
+    receipt = _receipt(schema_version=5, **V4_FIELDS, tokens=dict(V5_TOKENS))
     receipt.update(overrides)
     return receipt
 
 
 def test_receipt_schema_accepts_a_valid_receipt_and_rejects_drift() -> None:
-    assert records.validate_receipt(_receipt_v4()) == []
+    assert records.validate_receipt(_receipt_v5()) == []
     assert any(
         "missing started_at" in e
-        for e in records.validate_receipt({k: v for k, v in _receipt_v4().items() if k != "started_at"})
+        for e in records.validate_receipt({k: v for k, v in _receipt_v5().items() if k != "started_at"})
     )
     assert any(
-        "not in" in e for e in records.validate_receipt(_receipt_v4(invalid_reason="timeout"))
+        "not in" in e for e in records.validate_receipt(_receipt_v5(invalid_reason="timeout"))
     )  # timeouts are never invalid
-    assert any("unexpected key" in e for e in records.validate_receipt(_receipt_v4(content="leaked text")))
+    assert any("unexpected key" in e for e in records.validate_receipt(_receipt_v5(content="leaked text")))
     # only the current version is written: older receipts are refused here (a report reads each at its own version)
-    assert any("not in [4]" in e for e in records.validate_receipt(_receipt_v4(schema_version=3)))
-    assert any("not in [4]" in e for e in records.validate_receipt(_receipt_v4(schema_version=1)))
+    assert any("not in [5]" in e for e in records.validate_receipt(_receipt_v5(schema_version=3)))
+    assert any("not in [5]" in e for e in records.validate_receipt(_receipt_v5(schema_version=1)))
+    # #216, change 4: version 5 records cache writes by duration, never version 4's one count
+    old_tokens = {"input": 1, "cache_write": 0, "cache_read": 0, "output": 1}
+    assert any("unexpected key cache_write" in e for e in records.validate_receipt(_receipt_v5(tokens=old_tokens)))
+    assert any("missing cache_write_1h" in e for e in records.validate_receipt(_receipt_v5(tokens=old_tokens)))
     assert any(
         "missing api_errors" in e
-        for e in records.validate_receipt({k: v for k, v in _receipt_v4().items() if k != "api_errors"})
+        for e in records.validate_receipt({k: v for k, v in _receipt_v5().items() if k != "api_errors"})
     )
-    assert any("below the minimum 0" in e for e in records.validate_receipt(_receipt_v4(api_errors={"529": -1})))
-    assert any("below the minimum 0" in e for e in records.validate_receipt(_receipt_v4(compaction_tokens_estimate=-1)))
+    assert any("below the minimum 0" in e for e in records.validate_receipt(_receipt_v5(api_errors={"529": -1})))
+    assert any("below the minimum 0" in e for e in records.validate_receipt(_receipt_v5(compaction_tokens_estimate=-1)))
     assert any(
-        "below the minimum 0" in e for e in records.validate_receipt(_receipt_v4(compaction_estimates_missing=-1))
+        "below the minimum 0" in e for e in records.validate_receipt(_receipt_v5(compaction_estimates_missing=-1))
     )
     assert any(
         "missing compaction_tokens_estimate" in e
-        for e in records.validate_receipt({k: v for k, v in _receipt_v4().items() if k != "compaction_tokens_estimate"})
+        for e in records.validate_receipt({k: v for k, v in _receipt_v5().items() if k != "compaction_tokens_estimate"})
     )
 
 
@@ -869,6 +877,60 @@ def test_the_detector_agrees_with_bash_on_what_runs(tmp_path: Path) -> None:
         assert diagnostics._wiki_studio_verbs(case) == executed, case
 
 
+def test_cache_writes_are_counted_by_duration_from_the_results_usage() -> None:
+    """#216, change 4: a result's usage.cache_creation splits its cache writes into 5-minute and 1-hour writes, as
+    Claude Code 2.1.288 reports them."""
+    usage = {
+        "input_tokens": 4,
+        "cache_creation_input_tokens": 7083,
+        "cache_read_input_tokens": 30032,
+        "output_tokens": 253,
+        "cache_creation": {"ephemeral_1h_input_tokens": 900, "ephemeral_5m_input_tokens": 6183},
+    }
+    lines = [{"ts": "t", "event": {"type": "result", "result": "", "usage": usage}}] * 2
+    tokens = records.summarise(lines).tokens
+    assert tokens == {"input": 8, "cache_write_5m": 12366, "cache_write_1h": 1800, "cache_read": 60064, "output": 506}
+    # an empty breakdown drops nothing: the billed total is all 5-minute writes
+    empty = {"type": "result", "result": "", "usage": {"cache_creation_input_tokens": 50, "cache_creation": {}}}
+    assert records.summarise([{"ts": "t", "event": empty}]).tokens == {**dict.fromkeys(records.TOKEN_CLASSES, 0),
+                                                                        "cache_write_5m": 50}  # fmt: skip
+    # a 1-hour count above the billed total cannot pass as a negative 5-minute count: the receipt is refused
+    over = {"type": "result", "result": "", "usage": {"cache_creation_input_tokens": 5,
+                                                      "cache_creation": {"ephemeral_1h_input_tokens": 9}}}  # fmt: skip
+    counts = records.summarise([{"ts": "t", "event": over}]).tokens
+    assert any("below the minimum 0" in e for e in records.validate_receipt(_receipt_v5(tokens=counts)))
+
+
+@pytest.mark.parametrize(
+    "by_duration",
+    [
+        {"ephemeral_5m_input_tokens": 6183, "ephemeral_1h_input_tokens": 900},  # as Claude Code 2.1.288 reports it
+        {"ephemeral_5m_input_tokens": 7083, "ephemeral_1h_input_tokens": 0},
+        {"ephemeral_5m_input_tokens": 0, "ephemeral_1h_input_tokens": 7083},
+        {"ephemeral_1h_input_tokens": 900},  # no 5-minute field
+        {},  # an empty breakdown
+        None,  # no breakdown: every write is a 5-minute write, never 0 for both
+    ],
+)
+def test_the_two_durations_add_up_to_the_billed_cache_writes_of_each_result(by_duration: dict[str, int] | None) -> None:
+    """#216, change 4: for each result, cache_write_5m + cache_write_1h == cache_creation_input_tokens, whatever
+    breakdown it carries, so the receipt never gains or loses a billed cache write."""
+    usage: dict[str, Any] = {"input_tokens": 1, "cache_creation_input_tokens": 7083, "output_tokens": 1}
+    if by_duration is not None:
+        usage["cache_creation"] = by_duration
+    tokens = records.summarise([{"ts": "t", "event": {"type": "result", "result": "", "usage": usage}}]).tokens
+    assert tokens["cache_write_5m"] + tokens["cache_write_1h"] == 7083
+    assert tokens["cache_write_1h"] == (by_duration or {}).get("ephemeral_1h_input_tokens", 0)
+
+
+def test_token_counts_read_an_earlier_receipts_one_cache_write_as_5_minute_writes() -> None:
+    """#216, change 4: a receipt of schema 2 to 4 holds one cache_write count, all 5-minute
+    writes; a version-5 receipt's counts are read as they are."""
+    split = {"input": 1, "cache_write_5m": 20, "cache_write_1h": 0, "cache_read": 3, "output": 4}
+    assert records.token_counts(_receipt(tokens={"input": 1, "cache_write": 20, "cache_read": 3, "output": 4})) == split
+    assert records.token_counts(_receipt_v5(tokens={**split, "cache_write_1h": 5})) == {**split, "cache_write_1h": 5}
+
+
 def test_the_compaction_estimate_sums_pre_tokens_and_stays_out_of_the_token_classes() -> None:
     """FR-018 (amended 2026-10-20): the /compact step reports 0 tokens; compact_boundary carries its input."""
     lines = [
@@ -887,7 +949,7 @@ def test_the_compaction_estimate_sums_pre_tokens_and_stays_out_of_the_token_clas
     summary = records.summarise(lines)
     assert summary.compaction_tokens_estimate == 36250 and summary.compactions == ["t1", "t3", "t4"]
     assert summary.compaction_estimates_missing == 1  # the boundary without metadata
-    assert summary.tokens == {"input": 7, "cache_write": 0, "cache_read": 0, "output": 3}
+    assert summary.tokens == {"input": 7, "cache_write_5m": 0, "cache_write_1h": 0, "cache_read": 0, "output": 3}
 
 
 def test_receipts_carry_the_compaction_estimate_from_the_stream(
@@ -895,7 +957,7 @@ def test_receipts_carry_the_compaction_estimate_from_the_stream(
 ) -> None:
     stub = load("stub_agent")
     receipts = _stub_run(tmp_path / "runs", monkeypatch, "calibration", ["memkernel"], ("demo-retain", "demo-compact"))
-    assert all(records.validate_receipt(r) == [] and r["schema_version"] == 4 for r in receipts)
+    assert all(records.validate_receipt(r) == [] and r["schema_version"] == records.SCHEMA_VERSION for r in receipts)
     by_task = {r["task_id"]: r for r in receipts if r["stage"] == "evaluation"}
     compact = by_task["demo-compact"]
     assert len(compact["stages"]["compactions"]) == 1
@@ -1496,6 +1558,15 @@ def test_each_primary_comparison_carries_the_inferential_label_on_its_own() -> N
             "prices_usd_per_mtok.input",
         ),
         ({"prices_usd_per_mtok": {"input": 1, "cache_write": 1, "cache_read": 1}}, "prices_usd_per_mtok.output"),
+        # #216, change 4: cache writes by duration need both rates, and a block names one form, not a mix of both
+        (
+            {"prices_usd_per_mtok": {"input": 1, "cache_write_5m": 1, "cache_read": 1, "output": 1}},
+            "prices_usd_per_mtok.cache_write_1h",
+        ),
+        (
+            {"prices_usd_per_mtok": {"input": 1, "cache_write": 1, "cache_write_1h": 1, "cache_read": 1, "output": 1}},
+            "prices_usd_per_mtok names cache_write_1h",
+        ),
     ],
 )
 def test_the_estimate_refuses_parameters_that_are_not_finite_positive_numbers(
@@ -1508,6 +1579,17 @@ def test_the_estimate_refuses_parameters_that_are_not_finite_positive_numbers(
     parameters.update(change)
     with pytest.raises(ValueError, match=field.replace(".", "\\.")):
         estimate.load_parameters(f"```json\n{json.dumps(parameters)}\n```\n")
+
+
+def test_the_estimate_takes_prices_by_cache_write_duration() -> None:
+    """#216, change 4: a block prices 5-minute and 1-hour cache writes each at its own rate."""
+    estimate = load("estimate")
+    parameters = {key: 1 for key in estimate.REQUIRED}
+    parameters["prices_usd_per_mtok"] = {"input": 2, "cache_write_5m": 2.5, "cache_write_1h": 4, "cache_read": 0.1,
+                                         "output": 10}  # fmt: skip
+    loaded = estimate.load_parameters(f"```json\n{json.dumps(parameters)}\n```\n")
+    assert estimate.block_prices(loaded) == {"input": 2.0, "cache_write_5m": 2.5, "cache_write_1h": 4.0,
+                                             "cache_read": 0.1, "output": 10.0}  # fmt: skip
 
 
 def test_a_mean_that_is_exactly_zero_is_zero_however_the_effects_add_up() -> None:

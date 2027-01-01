@@ -206,7 +206,7 @@ def test_one_stub_chain_runs_memkernel_05_and_the_stand_in_side_by_side(
                   (*end, None)],
     }  # fmt: skip
     for arm, receipt in receipts.items():
-        assert receipt["schema_version"] == 4 and load("records").validate_receipt(receipt) == [], arm
+        assert receipt["schema_version"] == 5 and load("records").validate_receipt(receipt) == [], arm
         assert receipt["valid"], (arm, receipt["invalid_reason"])
         assert [(h["event"], h["from"], h["source"]) for h in receipt["hooks"]] == expected[arm], arm
         assert all(h["exit_status"] == 0 for h in receipt["hooks"]), arm
@@ -319,7 +319,7 @@ def test_every_fixture_group_runs_end_to_end_with_both_memkernel_runtimes_and_th
         ids = [task for task, group in tasks.items() if rot.kind(group) == kind]
         path = runner.run(cfg, ids, [], 1, arms_dir=arms, slots=schedule[kind], test_schedule=schedule)
         receipts += [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
-    assert all(r["schema_version"] == 4 and records.validate_receipt(r) == [] for r in receipts)
+    assert all(r["schema_version"] == 5 and records.validate_receipt(r) == [] for r in receipts)
     assert all(r["valid"] for r in receipts), [(r["chain_id"], r["invalid_reason"]) for r in receipts if not r["valid"]]
     slots = [(task, rot.slot_name(*slot)) for task, group in tasks.items() for slot in schedule[rot.kind(group)]]
     assert rot.completeness(receipts, slots, 1) == []

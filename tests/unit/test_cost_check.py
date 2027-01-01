@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -45,6 +46,31 @@ def test_receipts_are_priced_tokens_only_and_by_the_estimators_method() -> None:
     # 2.0 + 0.1 + 1.0 + 1.0 tokens; the compaction input adds 0.5 M x $2.0
     assert cost["tokens_usd"] == pytest.approx(4.1)
     assert cost["method_usd"] == pytest.approx(5.1)
+
+
+PRICES_BY_DURATION = {"input": 2.0, "cache_write_5m": 2.5, "cache_write_1h": 4.0, "cache_read": 0.1, "output": 10.0}
+V5_WRITES = {"input": 0, "cache_write_5m": 1_000_000, "cache_write_1h": 1_000_000, "cache_read": 0, "output": 0}
+
+
+def test_cache_writes_are_priced_by_duration() -> None:
+    """#216, change 4: a version-5 receipt's 5-minute and 1-hour writes, each at its own rate; an earlier receipt's
+    one cache_write count at the 5-minute rate."""
+    v5 = {"tokens": V5_WRITES, "compaction_tokens_estimate": 0}
+    assert cost_check.receipts_cost([v5], PRICES_BY_DURATION)["tokens_usd"] == pytest.approx(6.5)
+    assert cost_check.receipts_cost([_receipt(0, 1_000_000, 0, 0)], PRICES_BY_DURATION)["tokens_usd"] == 2.5
+
+
+def test_one_cache_write_rate_cannot_price_1_hour_writes(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """A block written before change 4 names one cache_write rate, the 5-minute one: it refuses 1-hour writes
+    rather than guess their rate."""
+    v5 = {"tokens": V5_WRITES, "compaction_tokens_estimate": 0}
+    with pytest.raises(ValueError, match="1000000 cache_write_1h tokens, and the prices name no cache_write_1h price"):
+        cost_check.receipts_cost([v5], PRICES)
+    receipts = tmp_path / "receipts.jsonl"
+    receipts.write_text(json.dumps(v5) + "\n", encoding="utf-8")
+    argv = ["--rot", "--preregistration", str(BLOCK), "--receipts", str(receipts), "--billed", "7.04"]
+    assert cost_check.main(argv) == 2
+    assert "no cache_write_1h price" in capsys.readouterr().err
 
 
 def test_the_committed_calibration_agrees_with_its_bill() -> None:
