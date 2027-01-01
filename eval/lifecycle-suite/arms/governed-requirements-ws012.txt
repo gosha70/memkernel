@@ -1,0 +1,9 @@
+# The ws012 governed arms' wiki-studio (memkernel_governed_ws012 and memkernel_governed_oracle_ws012, #210), pinned by
+# its wheel's sha256, as governed-requirements.txt pins the frozen arms' 0.10.0. The image installs it twice with
+# --require-hashes and --only-binary :all:: as the library in the arms' own memkernel environment (/opt/mk-venv-b:
+# export, governed import and api.gate_check) and as their curator CLI (/opt/ws-governed-venv-b). The version must
+# equal both arms' cli_pin and GOVERNED_WS012_WIKI_STUDIO_VERSION in calibration/Dockerfile
+# (tests/unit/test_lifecycle_gate_arms.py). wiki-studio's core needs only the standard library, so --no-deps
+# installs all of it.
+wiki-studio==0.12.0 \
+    --hash=sha256:1e381ab2b7a15d87f04c6788dd5ccbd3f4672a89a442684a103220f8ed866883

@@ -10,7 +10,11 @@
 # (arms/wiki_studio/requirements.txt), not memkernel's locked version. The governed arms'
 # wiki-studio (arms/governed-requirements.txt, by its wheel's sha256) is installed twice, both
 # with --require-hashes: as the library in /opt/mk-venv (export, governed import, the gate
-# check) and as the curator CLI in /opt/ws-governed-venv (memkernel-0-16 C2, #168 step 0). The embedding
+# check) and as the curator CLI in /opt/ws-governed-venv (memkernel-0-16 C2, #168 step 0). The ws012 governed
+# arms' wiki-studio (arms/governed-requirements-ws012.txt, #210) is installed the same way in their own pair of
+# venvs, /opt/mk-venv-b (memkernel as in /opt/mk-venv, with that wiki-studio as its library) and
+# /opt/ws-governed-venv-b (their curator CLI): one venv holds one wiki-studio. Like /opt/rt-a, the folders name no
+# version (an agent can see its MCP server's command); LC_GOVERNED_ENVS, root's, maps the version to them. The embedding
 # model is cached at a pinned revision and the build fails on any other. The resolved
 # environment is written to /opt/environment.txt, readable by root only (it names each runtime's
 # folder with its version), and copied into every run after its sessions end.
@@ -64,6 +68,7 @@ ARG CODE_SHA
 ARG CLAUDE_CODE_VERSION=2.1.288
 ARG WIKI_STUDIO_VERSION=0.4.1
 ARG GOVERNED_WIKI_STUDIO_VERSION=0.10.0
+ARG GOVERNED_WS012_WIKI_STUDIO_VERSION=0.12.0
 ARG EMBEDDING_MODEL=all-MiniLM-L6-v2
 ARG EMBEDDING_MODEL_REVISION=1110a243fdf4706b3f48f1d95db1a4f5529b4d41
 ARG MK05_VERSION=0.5.0rc1
@@ -97,6 +102,22 @@ RUN python -m venv /opt/mk-venv \
  && /opt/ws-governed-venv/bin/pip install --no-cache-dir --no-deps --only-binary=:all: --require-hashes \
       -r /opt/memkernel/eval/lifecycle-suite/arms/governed-requirements.txt \
  && test "$(/opt/ws-governed-venv/bin/wiki-studio --version)" = "${GOVERNED_WIKI_STUDIO_VERSION}" \
+ && python -m venv /opt/mk-venv-b \
+ && /opt/mk-venv-b/bin/pip install --no-cache-dir --no-deps --require-hashes -r /opt/lock/requirements.txt \
+ && /opt/mk-venv-b/bin/pip install --no-cache-dir --no-deps --index-url https://download.pytorch.org/whl/cpu \
+      "torch==$(cat /opt/lock/torch-version)" \
+ && /opt/mk-venv-b/bin/pip install --no-cache-dir --no-deps /opt/memkernel \
+ && /opt/mk-venv-b/bin/pip install --no-cache-dir --no-deps --only-binary=:all: --require-hashes \
+      -r /opt/memkernel/eval/lifecycle-suite/arms/governed-requirements-ws012.txt \
+ && test "$(/opt/mk-venv-b/bin/python -c 'import importlib.metadata as m; print(m.version("wiki-studio"))')" \
+      = "${GOVERNED_WS012_WIKI_STUDIO_VERSION}" \
+ && /opt/mk-venv-b/bin/python -c 'from wiki_studio import api; api.gate_check' \
+ && /opt/mk-venv-b/bin/pip check \
+ && /opt/mk-venv-b/bin/python -c 'import torch, sys; sys.exit(0 if torch.version.cuda is None else 1)' \
+ && python -m venv /opt/ws-governed-venv-b \
+ && /opt/ws-governed-venv-b/bin/pip install --no-cache-dir --no-deps --only-binary=:all: --require-hashes \
+      -r /opt/memkernel/eval/lifecycle-suite/arms/governed-requirements-ws012.txt \
+ && test "$(/opt/ws-governed-venv-b/bin/wiki-studio --version)" = "${GOVERNED_WS012_WIKI_STUDIO_VERSION}" \
  && HF_HOME=/opt/cache/huggingface /opt/mk-venv/bin/python -c \
       "from sentence_transformers import SentenceTransformer; SentenceTransformer('${EMBEDDING_MODEL}')" \
  && cached=$(cat "/opt/cache/huggingface/hub/models--sentence-transformers--${EMBEDDING_MODEL}/refs/main") \
@@ -114,6 +135,7 @@ RUN python -m venv /opt/mk-venv \
  && { echo "# code ${CODE_SHA}"; echo "# claude-code ${CLAUDE_CODE_VERSION}"; \
       echo "# wiki-studio ${WIKI_STUDIO_VERSION}"; \
       echo "# governed wiki-studio ${GOVERNED_WIKI_STUDIO_VERSION}"; \
+      echo "# ws012 governed wiki-studio ${GOVERNED_WS012_WIKI_STUDIO_VERSION} at /opt/mk-venv-b and /opt/ws-governed-venv-b"; \
       echo "# embedding model sentence-transformers/${EMBEDDING_MODEL} revision ${EMBEDDING_MODEL_REVISION}"; \
       echo "# run.sh sha256 $(sha256sum /opt/memkernel/eval/lifecycle-suite/calibration/run.sh | cut -d' ' -f1)"; \
       echo "# memkernel venv (pip freeze):"; \
@@ -122,6 +144,10 @@ RUN python -m venv /opt/mk-venv \
       /opt/ws-venv/bin/pip freeze --all; \
       echo "# governed wiki-studio venv (pip freeze):"; \
       /opt/ws-governed-venv/bin/pip freeze --all; \
+      echo "# ws012 governed memkernel venv /opt/mk-venv-b (pip freeze):"; \
+      /opt/mk-venv-b/bin/pip freeze --all; \
+      echo "# ws012 governed wiki-studio venv /opt/ws-governed-venv-b (pip freeze):"; \
+      /opt/ws-governed-venv-b/bin/pip freeze --all; \
       echo "# memkernel_05 runtime ${MK05_VERSION} at /opt/rt-a, source sha256 $(sha256sum /opt/rt-a/source.tar | cut -d' ' -f1) (pip freeze):"; \
       /opt/rt-a/venv/bin/pip freeze --all; } > /opt/environment.txt \
  && chmod 600 /opt/environment.txt
@@ -138,10 +164,14 @@ RUN groupadd --system --gid 1001 agent && groupadd --system --gid 1002 grader \
       /opt/memkernel/eval/lifecycle-suite/seed_ops.py \
       /opt/agent-tools/ \
  && chmod -R a+rX /opt/agent-tools /opt/cache /opt/mk-venv /opt/ws-venv /opt/ws-governed-venv /opt/rt-a \
+      /opt/mk-venv-b /opt/ws-governed-venv-b \
  && chown -R root:root /opt/memkernel && chmod -R go-rwx /opt/memkernel \
  && setpriv --reuid=1001 --regid=1001 --clear-groups -- sh -c '! ls /opt/memkernel >/dev/null 2>&1' \
  && setpriv --reuid=1001 --regid=1001 --clear-groups -- sh -c '! cat /opt/environment.txt >/dev/null 2>&1' \
  && setpriv --reuid=1001 --regid=1001 --clear-groups -- /opt/mk-venv/bin/python -c 'import memkernel' \
+ && for uid in 1001 1002; do \
+      setpriv --reuid=$uid --regid=$uid --clear-groups -- /opt/mk-venv-b/bin/python -c 'import memkernel, wiki_studio' \
+      || exit 1; done \
  && setpriv --reuid=1001 --regid=1001 --clear-groups -- sh -c 'cat /opt/rt-a/hooks/*.py > /dev/null' \
  && for uid in 1001 1002; do \
       setpriv --reuid=$uid --regid=$uid --clear-groups -- /opt/rt-a/venv/bin/python -I -c 'import memkernel' \
@@ -151,6 +181,8 @@ ENV CODE_SHA=${CODE_SHA} \
     WIKI_STUDIO_VERSION=${WIKI_STUDIO_VERSION} \
     GOVERNED_WIKI_STUDIO_VERSION=${GOVERNED_WIKI_STUDIO_VERSION} \
     LC_GOVERNED_WIKI_STUDIO=/opt/ws-governed-venv/bin/wiki-studio \
+    GOVERNED_WS012_WIKI_STUDIO_VERSION=${GOVERNED_WS012_WIKI_STUDIO_VERSION} \
+    LC_GOVERNED_ENVS=${GOVERNED_WS012_WIKI_STUDIO_VERSION}=/opt/mk-venv-b/bin/memkernel,/opt/mk-venv-b/bin/python,/opt/ws-governed-venv-b/bin/wiki-studio \
     EMBEDDING_MODEL=${EMBEDDING_MODEL} \
     EMBEDDING_MODEL_REVISION=${EMBEDDING_MODEL_REVISION} \
     LC_AGENT_UID=1001 \
