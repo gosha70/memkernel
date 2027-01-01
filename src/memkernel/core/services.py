@@ -2137,11 +2137,17 @@ class MemoryService:
             self._set_review(memory.ref_id, False, "")
 
     def _set_review(self, ref_id: str, flag: bool, reason: str) -> None:
-        """Write the review flag on a canonical and on its owned chunk records."""
+        """Write the review flag on a canonical's owned chunk records, then on the canonical itself, flagging or
+        clearing alike (#234).
+
+        A later pass reads only the canonical (``_record_review`` skips one already flagged for the same reason, and
+        clears only one still flagged), so the canonical is written last: its flag means its chunks are done, and a
+        pass cut off before it leaves the canonical as it was, so the next pass writes them all again.
+        """
         update = {NEEDS_REVIEW_KEY: flag, REVIEW_REASON_KEY: reason}
-        self._vector_store.update_metadata(ref_id, update)
         for chunk in self._owned_chunks(ref_id):
             self._vector_store.update_metadata(chunk.ref_id, update)
+        self._vector_store.update_metadata(ref_id, update)
 
     def forget_expired(self) -> int:
         """Delete every memory whose retention window has lapsed. Returns the number deleted."""
