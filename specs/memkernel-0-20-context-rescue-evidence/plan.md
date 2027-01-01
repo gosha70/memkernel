@@ -37,7 +37,7 @@ In: per-arm runtimes and their pins, the production `memkernel_05` arm and a tes
 (FR-003a), hook time and tokens (FR-004), repetition (FR-005), qualification (FR-006), estimate and report (FR-008),
 and the stub-agent support that SC-1 to SC-4 need.
 
-Out: the production `memkernel_fixed` arm (it is added when 0.10.0 is published, P1), real task chains, the image,
+Out: the production `memkernel_fixed` arm (it is added with the frozen 0.10.0 wheel, P1 as amended by spec D11), real task chains, the image,
 the pilot, the calibration, the preregistration and the measured run; any change to memkernel's own code or
 settings; any change to the published runs' receipts or reports.
 
@@ -152,7 +152,8 @@ settings; any change to the published runs' receipts or reports.
   `--help`; no environment variable reaches it; a `test_only` arm or an out-of-tree arm is refused through every CLI
   path; and a production arm loaded through the arms folder still gets the pin checks. (The second internal
   parameter, the test schedule, comes with the slots in §3.) The production `arms/memkernel_fixed/` is added in its
-  own PR once 0.10.0 is published, with the wheel's sha256 and the `v0.10.0` hooks' tag and hashes.
+  own PR after the freeze (spec D11, 2026-12-30), with the frozen wheel's sha256 and the freeze commit's hook hashes;
+  it is not waiting for 0.10.0 to be published, which now comes after the report.
 - **The schema guard, until PR 2.** Schema 3 lists neither `memkernel_05` nor the stand-in, so neither could write a
   valid receipt. `run` refuses any arm the receipt schema does not list, after the paid-phase and pin checks and
   before anything is created. PR 2 removes the guard for each arm schema 4 lists (§2).
@@ -360,6 +361,9 @@ settings; any change to the published runs' receipts or reports.
 
 - **P1 No empty production pin.** A test-only stand-in until 0.10.0 exists; the production `memkernel_fixed` arm is
   added only with its wheel's sha256 and its hooks' tag and hashes. Production arms stay immutable.
+  *Amended by spec D11 (2026-12-30):* "0.10.0 exists" means the frozen wheel, built from the freeze commit, with its
+  sha256 pinned; the hooks come from the freeze commit, not from a `v0.10.0` tag. A new freeze (a defect the measured
+  run found, D11 2027-01-01) means a new arm with the new wheel's sha256, since production arms stay immutable.
 - **P2 A dedicated CI job for 0.5.** The exact-`641a508` smoke test is in PR 1; the job caches its venv and the
   model, and logs peak disk use.
 - **P3 A separate image PR.** The pilot image may contain only the 0.5 runtime. The final calibration and the

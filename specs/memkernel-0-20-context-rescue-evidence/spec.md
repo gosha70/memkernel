@@ -240,7 +240,8 @@ a spend limit.
 - No paid run, image build or announcement without the owner's approval at each step.
 - No release before the report (D11, amended 2026-12-30): the arm measures the frozen 0.10.0 wheel, and 0.10.0 is
   published, as that same file, once every open issue is closed.
-- No change to memkernel's code or settings. If a task shows a defect, it goes in its own issue.
+- No change to memkernel's code or settings in this feature. If a task shows a defect, it goes in its own issue, and
+  under D11 (2027-01-01) that issue blocks the release: its fix means a new freeze and a new measured run.
 - No absolute relevance floor (#128 dropped it).
 - No change to the lc-correct task set or its published run; frozen arm files are not edited.
 - No LLM judge.
@@ -338,9 +339,12 @@ a spend limit.
     `release.yml` pins the same Poetry version and refuses to publish a wheel whose sha256 differs from the pin.
     After publishing, PyPI's 0.10.0 wheel is checked against the pin (SC-6).
   - **The report** discloses that it measured the wheel before its publication, and names its sha256.
-  - **Open (owner):** a defect that the measured run finds goes in its own issue (Constraints). Whether such an
-    issue must also be closed before the release, which would mean a new freeze and a new measured run, or may wait
-    for 0.10.1.
+  - **A defect the measured run finds blocks the release (the owner, 2027-01-01).** It goes in its own issue
+    (Constraints), and that issue is closed before 0.10.0 is released, like every other open issue. Its fix changes
+    the frozen files, so it needs a new freeze and a new wheel, and it voids the measured run made with the old one:
+    the run is made again on the new wheel, with its own preregistration, before the report is published and 0.10.0
+    is released. No defect waits for 0.10.1. Each repeat is a paid run and needs the owner's approval, as every paid
+    run does. The report names every freeze and measured run made before the one it reports, and why each was voided.
 
 ## Amendment after the pilot (owner, 2026-12-27)
 
@@ -397,4 +401,6 @@ The owner chose to complete every open issue before releasing 0.10.0 (D11). Chec
 
 After #168's measured run (done, 2026-12-19). Amended 2026-12-30 (D11): #216, #207 and #210 are completed first;
 then the freeze; then the `memkernel_fixed` arm, the measured image, the preregistration, the paid run and the
-report; then the release of the frozen wheel as 0.10.0, and SC-6.
+report; then the release of the frozen wheel as 0.10.0, and SC-6. Amended 2027-01-01: #234 (found by #207's contract
+test) is also completed before the freeze; a defect the measured run finds is fixed first, with a new freeze and a
+new measured run, before the report and the release (D11).
