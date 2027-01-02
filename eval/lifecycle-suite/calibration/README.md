@@ -41,6 +41,16 @@ its CUDA packages. It also holds pinned tools:
   memkernel's environment (export, governed import, the gate check) and as the curator CLI in
   `/opt/ws-governed-venv`, which `run.sh` passes to the runner (`--wiki-studio-cmd`). A paid run refuses to start
   unless both report 0.10.0 (specs/memkernel-0-16-lifecycle-corrections C2; #168 step 0)
+- wiki-studio 0.12.0, the pin of the ws012 governed arms (`memkernel_governed_ws012`,
+  `memkernel_governed_oracle_ws012`, #210), installed from `arms/governed-requirements-ws012.txt` the same way, in
+  their own pair of venvs: `/opt/mk-venv-b` (memkernel as in `/opt/mk-venv`, with 0.12.0 as its library) and
+  `/opt/ws-governed-venv-b` (their curator CLI). One venv holds one wiki-studio, so the frozen arms keep 0.10.0 in
+  theirs. Like `/opt/rt-a`, the folders name no version; `LC_GOVERNED_ENVS` maps 0.12.0 to them, and `run.sh
+  measure` passes it to the runner (`--governed-env VERSION=PYTHON,CURATOR_CLI`, both absolute paths; the interpreter runs their MCP server too, so the server is the interpreter whose pins are checked, and a measured run refuses these arms without it). These arms are the
+  frozen ones with their instruction and curator policy byte for byte; their MCP server, hooks, governed import and
+  curator run on 0.12.0, and their end state is checked by wiki-studio's `api.gate_check` instead of the suite's
+  `gate()`. A page no usable receipt covers is a breach (`no_receipt`); a receipt the check cannot use does not fail
+  the trial and is listed in the report's "Gate checks" section, which names the gate each trial used
 - memkernel and its embedding model, downloaded at build time
 - the `memkernel_05` runtime (#170): memkernel 0.5.0rc1 at `641a508` in `/opt/rt-a`, a folder that names neither the version nor the arm, with its own venv and the three
   hook scripts from that commit. `build.sh` stages its files from the pinned commit with
@@ -100,7 +110,8 @@ Entry point modes (`run.sh`):
   - `environment.txt`, the image's `pip freeze` and tool versions, is copied
     into the run.
   - The runner refuses to start unless `wiki-studio --version` reports 0.4.1, and, for a governed arm, unless the
-    curator CLI and the library beside memkernel report 0.10.0.
+    curator CLI and the library beside memkernel report its pinned version (0.10.0, or 0.12.0 for the ws012 arms,
+    checked in their own environment).
 - **`calibrate-lc-correct`:** the lc-correct calibration (#168 step 5), as the calibration preregistration mounted
   at `/prereg/calibration-preregistration.md` fixes it: every lc-correct chain, `bare` and `informed`, `R_cal`
   runs, the preregistered model. Before the key is used, `estimate.py --calibration` refuses a block that does not

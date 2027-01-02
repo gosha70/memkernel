@@ -57,6 +57,18 @@ preflight() {
   if [ -n "${LC_GOVERNED_WIKI_STUDIO:-}" ]; then
     echo "governed wiki-studio: $("$LC_GOVERNED_WIKI_STUDIO" --version) ($LC_GOVERNED_WIKI_STUDIO)"
   fi
+  for env in ${LC_GOVERNED_ENVS:-}; do  # #210: VERSION=PYTHON,CURATOR_CLI, one per governed version
+    case "$env" in
+      ?*=?*,?*) ;;
+      *) echo "preflight: LC_GOVERNED_ENVS entry '$env' is not VERSION=PYTHON,CURATOR_CLI" >&2; exit 1 ;;
+    esac
+    curator_cli=${env##*,}
+    governed_python=${env#*=}
+    governed_python=${governed_python%%,*}
+    library=$("$governed_python" -c 'import importlib.metadata as m; print(m.version("wiki-studio"))')
+    echo "governed environment ${env%%=*}: library $library ($governed_python, which runs the MCP server too)," \
+      "curator $("$curator_cli" --version) ($curator_cli)"
+  done
   echo "environment: $environment sha256 $(sha256sum "$environment" | cut -d' ' -f1)"
   # The server runs offline (HF_HUB_OFFLINE), so the image's cache must hold the pinned revision; check it
   # before the key is used.
@@ -277,11 +289,14 @@ case "$mode" in
     # The cost check spends nothing: the estimate comes from the committed calibration receipts (FR-016).
     python3 "$suite/estimate.py" --preregistration "$preregistration" --repo "$(dirname "$(dirname "$suite")")" \
       --limit "${MEASURED_SPEND_LIMIT:?MEASURED_SPEND_LIMIT, the spend limit of the workspace in USD, is required}" || exit 1
+    governed_envs=()  # #210: each governed arm runs in the environment of its pinned wiki-studio
+    for env in ${LC_GOVERNED_ENVS:-}; do governed_envs+=(--governed-env "$env"); done
     status=0
     python3 "$suite/runner.py" run \
       "${args[@]}" --run-root "$runs" --run-id "$run_id" --phase measured --preregistration "$preregistration" \
       --code-sha "$CODE_SHA" \
       --memkernel-cmd /opt/mk-venv/bin/memkernel --memkernel-python /opt/mk-venv/bin/python \
+      ${governed_envs[@]+"${governed_envs[@]}"} \
       --shared-cache /opt/cache ${agent_args[@]+"${agent_args[@]}"} || status=$?
     finish "$status"
     ;;

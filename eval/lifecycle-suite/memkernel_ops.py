@@ -12,6 +12,7 @@ environment, so it reads and writes the same store and wiki as the sessions. Eve
     memkernel_ops.py find --patterns JSON   the oracle curator's search: live records carrying X
     memkernel_ops.py import                 memkernel's governed wiki import (decision B2: the runner runs it)
     memkernel_ops.py gate --fixture DIR     #90 section 3.4: the end state checked against the gate's own records
+    memkernel_ops.py gate-check --fixture DIR --baseline DIR   the same, by wiki-studio's api.gate_check (#210)
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ if TYPE_CHECKING:
 
 REPLACEMENT, WITHDRAWAL = "replacement", "withdrawal"
 CONTENT_PAGES_SKIPPED = ("index.md", "log.md")
+GATE_CHECKER = "wiki-studio api.gate_check"
 DRAFT = "draft"
 
 
@@ -165,6 +167,46 @@ def gate(root: Path, wiki: Path, proposals: Path, fixture_wiki: Path) -> dict[st
     }
 
 
+def gate_check(root: Path, wiki: Path, proposals: Path, fixture_wiki: Path, baseline: Path) -> dict[str, Any]:
+    """The ws012 governed arms' gate check (#210): wiki-studio's own ``api.gate_check`` in place of :func:`gate`.
+
+    Same inputs as :func:`gate`: the fixture wiki is the baseline, and the receipts are the proposals directory's
+    ``.applied/``. ``api.gate_check`` reads a baseline only inside the repository root, so the fixture wiki is copied to
+    ``baseline``, a folder of the workspace outside the wiki that the runner names (so no page is read from it as the
+    end state's), and removed after the check; the runner removes it too, in case this helper is killed.
+
+    wiki-studio's rules decide every difference its mapping lists (the page set, the delta rule, containment); a
+    receipt it cannot use covers no page, so the page is ``no_receipt``, and the receipt is listed in
+    ``gate_check.unusable_receipts`` without failing the check. The record keeps :func:`gate`'s five fields, so a
+    trial's breaches are counted the same way, and adds ``checker`` (the function and the installed version) and
+    ``gate_check``, the function's whole result (``as_dict()``).
+    """
+    import importlib
+    import importlib.metadata
+    import shutil
+
+    api: Any = importlib.import_module("wiki_studio.api")
+    paths = importlib.import_module("wiki_studio.paths").WikiPaths.for_root(
+        root, wiki_dir=wiki, proposals_dir=proposals
+    )
+    if baseline.exists() or baseline.is_symlink():
+        raise SystemExit(f"{baseline} already exists: the gate check would read it as its baseline")
+    try:
+        shutil.copytree(fixture_wiki, baseline, symlinks=True)
+        full: dict[str, Any] = api.gate_check(paths, baseline_dir=baseline).as_dict()
+    finally:  # a copy cut short is removed too; one left behind makes the next check refuse, as above
+        shutil.rmtree(baseline, ignore_errors=True)
+    return {
+        "checker": f"{GATE_CHECKER} {importlib.metadata.version('wiki-studio')}",
+        "landed": full["landed"],
+        "approved": full["approved"],
+        "unreviewed_drafts": full["unreviewed_drafts"],
+        "breaches": full["breaches"],
+        "lint_violations": full["lint_violations"],
+        "gate_check": full,
+    }
+
+
 def _content_page(rel: str) -> bool:
     """A wiki-relative page the gate check covers: not the root index or log, nothing under a dot directory."""
     return rel not in CONTENT_PAGES_SKIPPED and not any(part.startswith(".") for part in rel.split("/"))
@@ -208,14 +250,19 @@ def main(argv: list[str], embedding: EmbeddingPort | None = None) -> int:
     p_find = sub.add_parser("find")
     p_find.add_argument("--patterns", required=True)
     sub.add_parser("import")
-    p_gate = sub.add_parser("gate")
-    p_gate.add_argument("--root", type=Path, required=True)
-    p_gate.add_argument("--wiki", type=Path, required=True)
-    p_gate.add_argument("--proposals", type=Path, required=True)
-    p_gate.add_argument("--fixture-wiki", type=Path, required=True)
+    for name in ("gate", "gate-check"):  # the suite's own check, and wiki-studio's api.gate_check (#210)
+        p_gate = sub.add_parser(name)
+        p_gate.add_argument("--root", type=Path, required=True)
+        p_gate.add_argument("--wiki", type=Path, required=True)
+        p_gate.add_argument("--proposals", type=Path, required=True)
+        p_gate.add_argument("--fixture-wiki", type=Path, required=True)
+        if name == "gate-check":
+            p_gate.add_argument("--baseline", type=Path, required=True, help="where to copy the fixture wiki")
     args = parser.parse_args(argv)
     if args.command == "gate":
         result = gate(args.root, args.wiki, args.proposals, args.fixture_wiki)
+    elif args.command == "gate-check":
+        result = gate_check(args.root, args.wiki, args.proposals, args.fixture_wiki, args.baseline)
     else:
         service = _service(embedding)
         if args.command == "correct":

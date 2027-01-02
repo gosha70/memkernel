@@ -89,7 +89,17 @@ ARM_NAMES = (
     "memkernel_governed",  # memkernel-0-16-lifecycle-corrections FR-004: the composition arm, scripted curator
     "memkernel_governed_oracle",  # its upper bound, the oracle curator (decision B6)
     "informed",  # the calibration's informed reference (decision B3)
+    "memkernel_governed_ws012",  # #210: memkernel_governed on wiki-studio 0.12.0, checked by api.gate_check
+    "memkernel_governed_oracle_ws012",  # #210: memkernel_governed_oracle likewise
 )
+# A governed arm's gate check (#210): the suite's own gate() in memkernel_ops.py, or wiki-studio's api.gate_check
+GATE_SUITE = "suite"
+GATE_WIKI_STUDIO = "wiki-studio"
+GATE_SUBCOMMANDS = {GATE_SUITE: "gate", GATE_WIKI_STUDIO: "gate-check"}
+# api.gate_check reads its baseline only inside the repository root: the fixture wiki is copied into this folder of
+# the workspace for the check. The runner names it and removes it after the helper, whatever happened, since a helper
+# killed at HELPER_TIMEOUT_S never reaches its own cleanup.
+GATE_BASELINE_DIR = ".lc-gate-baseline"
 # Arms on their own pinned memkernel runtime (memkernel-0-20-context-rescue-evidence FR-002): the CLI runs them, the
 # demo does not, since it has no such runtime.
 RUNTIME_ARM_NAMES = ("memkernel_05",)
@@ -178,6 +188,7 @@ class Arm:
     env: tuple[tuple[str, str], ...] = ()  # experiment-owned settings only (EXPERIMENT_ENV_KEYS)
     pin: dict[str, Any] | None = None  # a production arm on a named runtime: what preflight checks (plan §1)
     test_only: bool = False  # loaded only from the test suite's arms folder; refused by every CLI path and paid phase
+    gate: str = GATE_SUITE  # the governed arms' end-state check (#210): GATE_SUITE or GATE_WIKI_STUDIO
 
     def runs_on(self, task: Task) -> bool:
         return not self.groups or task.group in self.groups
@@ -200,6 +211,9 @@ def load_arm(name: str, arms_dir: Path = ARMS_DIR) -> Arm:
     test_only = bool(config.get("test_only", False))
     if test_only and arms_dir.resolve() == ARMS_DIR.resolve():
         raise ValueError(f"{name}: a test-only arm is not a production arm; it belongs in the test suite's fixtures")
+    gate = str(config.get("gate", GATE_SUITE))
+    if gate not in GATE_SUBCOMMANDS or (gate != GATE_SUITE and not config.get("wiki_governed")):
+        raise ValueError(f"{name}: gate {gate!r} is not one of {sorted(GATE_SUBCOMMANDS)}, or the arm is not governed")
     pin = config.get("pin")
     if runtime != CURRENT_RUNTIME and not test_only:
         _check_pin_shape(name, pin)
@@ -224,6 +238,7 @@ def load_arm(name: str, arms_dir: Path = ARMS_DIR) -> Arm:
         env=env,
         pin=pin,
         test_only=test_only,
+        gate=gate,
     )
 
 
@@ -265,6 +280,18 @@ class Runtime:
     name: str
     python: str
     hooks_dir: Path
+
+
+@dataclass(frozen=True)
+class GovernedEnv:
+    """A governed arm's own memkernel environment, chosen by the arm's pinned wiki-studio version (#210): memkernel's
+    interpreter, with that wiki-studio as its library, and the curator CLI at that version. The interpreter runs the
+    MCP server too (``-I -m MCP_MODULE``, as a named runtime does), so the server is always the interpreter the paid
+    run's pin check verified, never a separate launcher. One venv holds one wiki-studio, and the image's /opt/mk-venv
+    holds the frozen arms' 0.10.0."""
+
+    memkernel_python: str
+    wiki_studio_cmd: str
 
 
 @dataclass(frozen=True)
@@ -466,6 +493,24 @@ class RunConfig:
     agent_uid: int | None = None
     agent_gid: int | None = None
     runtimes: dict[str, Runtime] = field(default_factory=dict)  # named runtimes (--runtime), memkernel-0-20 FR-002
+    # governed arms' environments by pinned wiki-studio version (--governed-env, #210); an arm whose version has none
+    # runs on memkernel_cmd, memkernel_python and wiki_studio_cmd above, as the frozen governed arms do
+    governed_envs: dict[str, GovernedEnv] = field(default_factory=dict)
+
+
+def governed_env(arm: Arm, cfg: RunConfig) -> GovernedEnv | None:
+    """The GovernedEnv of ``arm``'s pinned wiki-studio version (#210), or None: a frozen or non-governed arm."""
+    return cfg.governed_envs.get(arm.cli_pin[1]) if arm.wiki_governed and arm.cli_pin is not None else None
+
+
+def arm_config(arm: Arm, cfg: RunConfig) -> RunConfig:
+    """``cfg`` as ``arm``'s chains run it: a governed arm whose pinned wiki-studio version has a GovernedEnv runs its
+    MCP server (see :func:`_mcp_server`), hooks, memkernel_ops, curator CLI and gate check from it (#210); every other
+    arm runs on the run's own. The demo's stub ops (``ops_command``) stay as they are."""
+    env = governed_env(arm, cfg)
+    if env is None:
+        return cfg
+    return replace(cfg, memkernel_python=env.memkernel_python, wiki_studio_cmd=env.wiki_studio_cmd)
 
 
 def _runtime(arm: Arm, cfg: RunConfig) -> Runtime | None:
@@ -490,11 +535,15 @@ def _ops_command(cfg: RunConfig, arm: Arm | None = None) -> tuple[str, ...]:
 
 
 def _mcp_server(arm: Arm, cfg: RunConfig) -> dict[str, Any]:
-    """The MCP server's command: the run's --memkernel-cmd, or a named runtime's interpreter in isolated mode."""
+    """The MCP server's command: the run's --memkernel-cmd, or, in isolated mode, a named runtime's interpreter or a
+    governed arm's own environment's (#210): the interpreter whose pins the paid run checked."""
     runtime = _runtime(arm, cfg)
-    if runtime is None:
-        return {"command": cfg.memkernel_cmd, "args": []}
-    return {"command": runtime.python, "args": ["-I", "-m", MCP_MODULE]}
+    if runtime is not None:
+        return {"command": runtime.python, "args": ["-I", "-m", MCP_MODULE]}
+    env = governed_env(arm, cfg)
+    if env is not None:  # deliberately not --memkernel-cmd: no launcher the pin check did not see (the #236 review)
+        return {"command": env.memkernel_python, "args": ["-I", "-m", MCP_MODULE]}
+    return {"command": cfg.memkernel_cmd, "args": []}
 
 
 def _hook_target(arm: Arm, cfg: RunConfig, event: str) -> list[str]:
@@ -1562,13 +1611,16 @@ def run_chain(task: Task, arm: Arm, run_index: int, cfg: RunConfig, observe: Any
 def check_gate(task: Task, arm: Arm, final: SessionOutcome, chain_id: str, cfg: RunConfig) -> None:
     """#90 section 3.4 on the governed arms' end state: breaches are counted in the receipt, never hidden."""
     workspace = final.dirs.workspace
+    baseline = ["--baseline", str(workspace / GATE_BASELINE_DIR)] if arm.gate == GATE_WIKI_STUDIO else []
+    # a folder of that name the agent left is never removed: the helper refuses it, and the check fails
+    agents = os.path.lexists(workspace / GATE_BASELINE_DIR)
     with tempfile.TemporaryDirectory() as tmp:
         fixture = Path(tmp) / "fixture-wiki"  # a copy the grader can read: the task itself is the harness's only
         shutil.copytree(task.tree / WIKI_DIR, fixture, symlinks=True)
         try:
             with _helpers_own([final.dirs.root, Path(tmp)], traverse=(final.dirs.root.parent,)):
                 final.receipt["gate"] = _ops(arm, final.dirs, chain_id, cfg)(
-                    "gate",
+                    GATE_SUBCOMMANDS[arm.gate],
                     "--root",
                     str(workspace),
                     "--wiki",
@@ -1577,10 +1629,22 @@ def check_gate(task: Task, arm: Arm, final: SessionOutcome, chain_id: str, cfg: 
                     str(workspace / GOVERNED_PROPOSALS_DIR),
                     "--fixture-wiki",
                     str(fixture),
+                    *baseline,
                 )
         except corrections.CorrectionError as exc:  # the check could not run: a harness failure, not the arm's
-            final.receipt["gate"] = {**GATE_UNCHECKED, "error": str(exc)}
+            final.receipt["gate"] = {**GATE_UNCHECKED, **_gate_checker(arm), "error": str(exc)}
             final.receipt["valid"], final.receipt["invalid_reason"] = False, "gate_check_failed"
+        finally:
+            if baseline and not agents:  # #210: the helper's copy, even when it was killed before removing it
+                shutil.rmtree(workspace / GATE_BASELINE_DIR, ignore_errors=True)
+
+
+def _gate_checker(arm: Arm) -> dict[str, str]:
+    """The ``checker`` an arm on wiki-studio's gate records even when its check could not run (#210), so the report
+    names the gate the trial was meant to use; the suite's gate() records none."""
+    if arm.gate == GATE_WIKI_STUDIO and arm.cli_pin is not None:
+        return {"checker": f"wiki-studio api.gate_check {arm.cli_pin[1]}"}
+    return {}
 
 
 def chain_dir_for(task: Task, arm: Arm, run_index: int, cfg: RunConfig) -> Path:
@@ -1945,16 +2009,30 @@ def run(
         if arm.test_only and cfg.phase in (CALIBRATION_PHASE, MEASURED_PHASE):
             raise SystemExit(f"{arm.name} is a test-only arm; it never runs in a {cfg.phase} run")
         _runtime(arm, cfg)  # a missing runtime is refused before anything is created
+        if (
+            cfg.phase in (CALIBRATION_PHASE, MEASURED_PHASE)
+            and arm.gate == GATE_WIKI_STUDIO
+            and arm.cli_pin is not None
+            and governed_env(arm, cfg) is None
+        ):  # without its own environment its MCP server would be --memkernel-cmd, which no pin check sees (#236)
+            raise SystemExit(
+                f"{arm.name} runs only in its own environment: pass --governed-env {arm.cli_pin[1]}=PYTHON,CURATOR_CLI"
+            )
     if cfg.phase in (CALIBRATION_PHASE, MEASURED_PHASE):  # every check before anything is created or spent
         require_isolated_image(cfg)
         require_agent_command(cfg, f"a {cfg.phase} run")  # the session runs as the user the isolation check tested
         require_agent_identity(cfg)
         if any(arm.wiki_governed for arm in arms):
-            cfg = replace(cfg, wiki_studio_cmd=resolve_curator_cli(cfg.wiki_studio_cmd))
+            envs = {
+                version: replace(env, wiki_studio_cmd=resolve_curator_cli(env.wiki_studio_cmd))
+                for version, env in cfg.governed_envs.items()
+            }
+            cfg = replace(cfg, wiki_studio_cmd=resolve_curator_cli(cfg.wiki_studio_cmd), governed_envs=envs)
         for arm in arms:  # the governed arms' pin is checked on the curator executable the runner invokes
-            if arm.wiki_governed:
-                check_cli_pin(arm, cfg.wiki_studio_cmd)
-                check_library_pin(arm, cfg.memkernel_python)
+            if arm.wiki_governed:  # in the environment its chains run in (#210), so a missing one is refused here
+                own = arm_config(arm, cfg)
+                check_cli_pin(arm, own.wiki_studio_cmd)
+                check_library_pin(arm, own.memkernel_python)
             else:
                 check_cli_pin(arm)
             runtime = _runtime(arm, cfg)
@@ -1983,7 +2061,7 @@ def run(
                 for arm, chain_task in chains:
                     if not arm.runs_on(chain_task):  # e.g. wiki_studio outside lc-wiki: no chain, no receipt
                         continue
-                    for receipt in run_chain(chain_task, arm, run_index, cfg, observe):
+                    for receipt in run_chain(chain_task, arm, run_index, arm_config(arm, cfg), observe):
                         sink.write(json.dumps(receipt, sort_keys=True) + "\n")
                     sink.flush()
                     os.fsync(sink.fileno())
@@ -2077,6 +2155,7 @@ def demo() -> int:
             shared_cache=shared_cache,
             ops_command=(sys.executable, str(tools / "stub_ops.py")),
             wiki_studio_cmd=curator_cli,
+            governed_envs=_parse_governed_envs(os.environ.get(GOVERNED_ENVS_VARIABLE, "").split()),
         )
         receipts_path = run(cfg, list(DEMO_TASKS), arms, runs=1, observe=observe)
         receipts = [json.loads(line) for line in receipts_path.read_text(encoding="utf-8").splitlines()]
@@ -2088,7 +2167,7 @@ def demo() -> int:
         real: list[dict[str, Any]] = []
         if hooks_python:  # in the image: memkernel's own environment and the pinned model cache are there
             real = real_ops_receipts(cfg, (hooks_python, str(tools / "memkernel_ops.py")), arms)
-            real_failures = check_real_ops(real, [a for a in REAL_OPS_ARMS if a in arms])
+            real_failures = check_real_ops(real, real_ops_arms(cfg, arms))
             helper_uids += _helper_uids(real)
         mk05_lines: list[str] = []
         mk05_failures: list[str] = []
@@ -2474,19 +2553,50 @@ def check_demo(
     return failures
 
 
-REAL_OPS_ARMS = ("memkernel", "memkernel_governed", "memkernel_governed_oracle")
+REAL_OPS_ARMS = (
+    "memkernel",
+    "memkernel_governed",
+    "memkernel_governed_oracle",
+    "memkernel_governed_ws012",  # #210: only where their environment is given (LC_GOVERNED_ENVS in the image)
+    "memkernel_governed_oracle_ws012",
+)
+# The demo's governed environments (#210), in --governed-env's form (VERSION=PYTHON,CURATOR_CLI), space-separated:
+# the image sets it
+GOVERNED_ENVS_VARIABLE = "LC_GOVERNED_ENVS"
 
 
 def real_ops_receipts(cfg: RunConfig, ops_command: tuple[str, ...], arms: list[str]) -> list[dict[str, Any]]:
     """demo-correct again for the memkernel and governed arms, with the real ``memkernel_ops.py`` in place of
     ``stub_ops.py`` (#168 step 0.4): the memkernel arm's correction, the governed import and the gate check run on
     real stores and the real wiki, through the curator CLI the governed arms pin."""
-    real = replace(cfg, run_id=f"{cfg.run_id}-real-ops", ops_command=ops_command)
-    chosen = [a for a in REAL_OPS_ARMS if a in arms]
+    # the script through memkernel_python, not as one fixed command, so arm_config gives an arm with its own
+    # environment (#210) its own interpreter; an arm on wiki-studio's gate runs here only where that environment is
+    real = replace(
+        cfg,
+        run_id=f"{cfg.run_id}-real-ops",
+        ops_command=None,
+        memkernel_python=ops_command[0],
+        ops_script=Path(ops_command[1]),
+    )
+    chosen = real_ops_arms(real, arms)
     if not chosen:
         return []
     path = run(real, ["demo-correct"], chosen, runs=1)
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+def real_ops_arms(cfg: RunConfig, arms: list[str]) -> list[str]:
+    """The arms the real-ops pass runs: REAL_OPS_ARMS the demo ran, less an arm on wiki-studio's gate whose pinned
+    version has no governed environment here (the dev environment's wiki-studio has no api.gate_check)."""
+    chosen = []
+    for name in REAL_OPS_ARMS:
+        if name not in arms:
+            continue
+        arm = load_arm(name)
+        if arm.gate == GATE_WIKI_STUDIO and arm.cli_pin is not None and arm.cli_pin[1] not in cfg.governed_envs:
+            continue
+        chosen.append(name)
+    return chosen
 
 
 def real_ops_evidence(receipts: list[dict[str, Any]]) -> str:
@@ -2540,6 +2650,11 @@ def check_real_ops(receipts: list[dict[str, Any]], arms: list[str]) -> list[str]
                 f"real ops: {arm}: gate check {gate.get('error') or ''} breaches {gate.get('breaches')}, "
                 f"approved {gate.get('approved')} against landed {landed}"
             )
+        rules = load_arm(arm)
+        if rules.gate == GATE_WIKI_STUDIO and rules.cli_pin is not None:  # #210: the pinned version's own function
+            expected = f"wiki-studio api.gate_check {rules.cli_pin[1]}"
+            if gate.get("checker") != expected:
+                failures.append(f"real ops: {arm}: the gate check was {gate.get('checker')!r}, not {expected!r}")
     return failures
 
 
@@ -2821,6 +2936,14 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="NAME=PYTHON,HOOKS_DIR",
         help="a named memkernel runtime for the arms that run on it (memkernel-0-20 FR-002); its pin is checked",
     )
+    p_run.add_argument(
+        "--governed-env",
+        action="append",
+        default=[],
+        metavar="VERSION=PYTHON,CURATOR_CLI",
+        help="the environment of the governed arms pinned to wiki-studio VERSION (#210): memkernel's interpreter (it "
+        "runs their MCP server, hooks and helpers) and the curator CLI; both pins are checked",
+    )
     return parser
 
 
@@ -2837,6 +2960,21 @@ def _parse_runtimes(values: list[str]) -> dict[str, Runtime]:
             )
         runtimes[name] = Runtime(name=name, python=python, hooks_dir=Path(hooks))
     return runtimes
+
+
+def _parse_governed_envs(values: list[str]) -> dict[str, GovernedEnv]:
+    envs: dict[str, GovernedEnv] = {}
+    for value in values:
+        version, _, rest = value.partition("=")
+        parts = rest.split(",")
+        if not version or len(parts) != 2 or not all(parts):
+            raise SystemExit(f"--governed-env {value!r}: expected VERSION=PYTHON,CURATOR_CLI")
+        if not all(Path(part).is_absolute() for part in parts):  # checked from here, launched from the workspace
+            raise SystemExit(f"--governed-env {value!r}: PYTHON and CURATOR_CLI must be absolute paths")
+        if version in envs:
+            raise SystemExit(f"--governed-env {version}: a version is given once")
+        envs[version] = GovernedEnv(memkernel_python=parts[0], wiki_studio_cmd=parts[1])
+    return envs
 
 
 def main(argv: list[str]) -> int:
@@ -2902,6 +3040,7 @@ def main(argv: list[str]) -> int:
         agent_uid=args.agent_uid,
         agent_gid=args.agent_gid,
         runtimes=_parse_runtimes(args.runtime),
+        governed_envs=_parse_governed_envs(args.governed_env),
     )
     if bool(args.arm) == bool(args.slot):
         parser.error("give --arm (every other group) or --slot (the rot groups), not both and not neither")

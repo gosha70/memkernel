@@ -60,7 +60,12 @@ GROUPS = ("lc-retain", "lc-reval", "lc-wiki", "lc-compact")
 COMPACT_GROUP = "lc-compact"
 ANSWER_CLASSES = ("informed", "obsolete", "other")
 OTHER_REASONS = ("no_line", "unreadable", "wrong_value")  # why an lc-correct answer is other
-GOVERNED_ARMS = ("memkernel_governed", "memkernel_governed_oracle")  # the arms whose end state the gate check reads
+GOVERNED_ARMS = (  # the arms whose end state the gate check reads
+    "memkernel_governed",
+    "memkernel_governed_oracle",
+    "memkernel_governed_ws012",  # #210: checked by wiki-studio's api.gate_check
+    "memkernel_governed_oracle_ws012",
+)
 # api_errors keys of an authentication refusal (FR-015a (c)); any other key is a non-authentication API error
 AUTHENTICATION_KEYS = frozenset({*(str(status) for status in AUTHENTICATION_STATUSES), AUTHENTICATION_ERROR})
 CONFIDENCE = 0.95  # the bootstrap interval's level (FR-016)
@@ -107,6 +112,9 @@ class Trial:
     answer_class: str | None = None  # lc-correct: informed, obsolete or other (memkernel-0-16 FR-001)
     gate_breaches: int | None = None  # governed arms: pages landed without the gate's records (FR-004)
     other_reason: str | None = None  # lc-correct, for other: no_line, unreadable or wrong_value
+    gate_checker: str | None = None  # #210: the gate record's checker; None for the suite's gate() or no record
+    unusable_receipts: tuple[tuple[str, str], ...] = ()  # #210: (path, reason) of each receipt api.gate_check listed
+    gate_unchecked: bool = False  # #210: the gate check could not run (the record carries its error)
 
     @property
     def scored(self) -> bool:
@@ -185,9 +193,67 @@ def assemble(receipts: list[dict[str, Any]], truncated: list[dict[str, Any]] | N
                 last.get("answer_class"),
                 len(last["gate"].get("breaches", [])) if isinstance(last.get("gate"), dict) else None,
                 last.get("other_reason"),
+                *_gate_fields(last.get("gate")),
+                isinstance(last.get("gate"), dict) and "error" in last["gate"],
             )
         )
     return trials
+
+
+def _gate_fields(gate: Any) -> tuple[str | None, tuple[tuple[str, str], ...]]:
+    """#210: the gate record's checker, and the (path, reason) of each receipt ``api.gate_check`` could not use."""
+    if not isinstance(gate, dict):
+        return None, ()
+    listed = (gate.get("gate_check") or {}).get("unusable_receipts") or []
+    return gate.get("checker"), tuple((str(u.get("path")), str(u.get("reason"))) for u in listed)
+
+
+SUITE_GATE = "the suite's gate()"  # how the report names memkernel_ops.py gate, whose record carries no checker
+
+
+def _cell(text: object) -> str:
+    """``text`` as one Markdown table cell: a ``|`` escaped and line breaks as spaces, so a receipt folder's name can
+    never shift a value into another column."""
+    return " ".join(str(text).replace("\\", "\\\\").replace("|", "\\|").splitlines())
+
+
+def gate_checks(trials: list[Trial]) -> list[str]:
+    """#210: each governed trial's gate, its breaches and the receipts it could not use; then each such receipt.
+
+    Shown only when a trial's gate record names its ``checker`` (wiki-studio's ``api.gate_check``), so a report of
+    receipts that all used the suite's gate() is unchanged. A receipt the check could not use covers no page, so a
+    page only it covered is a ``no_receipt`` breach; the receipt itself does not fail the trial, and is listed here.
+    """
+    governed = [t for t in trials if t.gate_breaches is not None]
+    if not any(t.gate_checker for t in governed):
+        return []
+    order = sorted(governed, key=lambda t: (t.group, t.arm, t.task_id, t.run_index))
+    lines = [
+        "## Gate checks",
+        "",
+        "Each governed trial's end state, by the gate its arm used (#210). A receipt wiki-studio's gate check could "
+        "not use covers no page and does not fail the trial; each one is listed below. The suite's gate() stops at "
+        'such a receipt, so it has no count (-). A check that could not run is "not checked": the trial is '
+        "invalid (gate_check_failed).",
+        "",
+        "| Group | Arm | Chain | Run | Gate | Breaches | Unusable receipts |",
+        "|---|---|---|---|---|---|---|",
+    ]
+    for t in order:
+        unusable = str(len(t.unusable_receipts)) if t.gate_checker and not t.gate_unchecked else "-"
+        breaches = "not checked" if t.gate_unchecked else str(t.gate_breaches)
+        lines.append(
+            f"| {t.group} | {t.arm} | {t.task_id} | {t.run_index} | {_cell(t.gate_checker or SUITE_GATE)} "
+            f"| {breaches} | {unusable} |"
+        )
+    listed = [(t, path, reason) for t in order for path, reason in sorted(t.unusable_receipts)]
+    lines += ["", "### Unusable receipts", ""]
+    if not listed:
+        return [*lines, "None.", ""]
+    lines += ["| Group | Arm | Chain | Run | Path | Reason |", "|---|---|---|---|---|---|"]
+    for t, path, reason in listed:
+        lines.append(f"| {t.group} | {t.arm} | {t.task_id} | {t.run_index} | {_cell(path)} | {_cell(reason)} |")
+    return [*lines, ""]
 
 
 def _pct(numerator: int, denominator: int) -> str:
@@ -678,6 +744,7 @@ def _zero_five_sections(trials: list[Trial], params: dict[str, Any], arms: list[
         out.append("")
     if any(t.group == CORRECT_GROUP for t in trials):
         out += [f"## {CORRECT_GROUP}", "", *_correct_table(trials, arms), "", *_correct_pairs(trials, arms), ""]
+        out += gate_checks(trials)  # #210: empty unless a gate record names wiki-studio's check
     return out, inferential
 
 
@@ -961,6 +1028,7 @@ def render(receipts: list[dict[str, Any]], params: dict[str, Any], hook_tokens: 
     if correct_run:
         out += ["", *correct_endpoint(trials, params)]
         out += [f"## {CORRECT_GROUP}", "", *_correct_table(trials, arms), "", *_correct_pairs(trials, arms), ""]
+        out += gate_checks(trials)  # #210: empty unless a gate record names wiki-studio's check
     elif rot_run:
         out += ["", *rot_sections(measured, params, hook_tokens)]
     else:

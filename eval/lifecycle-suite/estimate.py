@@ -85,7 +85,12 @@ CALIBRATION_REQUIRED = ("model", "claude_code_version", "tasks", "arms", "runs_p
 # lc-wiki, a two-session group, in the receipts calibration_receipts names (0.5's measured run). The governed arms
 # are priced as memkernel: their curator and governed import make no model call.
 CORRECT_COST_GROUP = "lc-wiki"
-CORRECT_COST_PROXY = {"memkernel_governed": "memkernel", "memkernel_governed_oracle": "memkernel"}
+CORRECT_COST_PROXY = {  # #210: the ws012 arms make the same model calls as the arms they copy
+    "memkernel_governed": "memkernel",
+    "memkernel_governed_oracle": "memkernel",
+    "memkernel_governed_ws012": "memkernel",
+    "memkernel_governed_oracle_ws012": "memkernel",
+}
 # The context-rot phases' parameter block (memkernel-0-20 plan §4, G1): the pilot runs the calibration's slots
 ROT_PHASES = ("pilot", "calibration", "measured")
 ROT_SLOT_TABLE = {"pilot": "calibration", "calibration": "calibration", "measured": "measured"}
