@@ -170,6 +170,9 @@ def test_the_demos_stub_ops_keep_running_in_the_arms_environment(tmp_path: Path)
         (["0.12.0=/b/python"], "expected VERSION=PYTHON,CURATOR_CLI"),
         (["=/b/python,/b/ws"], "expected VERSION=PYTHON,CURATOR_CLI"),
         (["0.12.0=/b/python,"], "expected VERSION=PYTHON,CURATOR_CLI"),
+        # checked from the runner's folder, launched from the workspace: only absolute paths (the #236 review)
+        (["0.12.0=./venv/bin/python,/b/ws"], "must be absolute paths"),
+        (["0.12.0=/b/python,bin/wiki-studio"], "must be absolute paths"),
         (["0.12.0=/b/p,/b/w", "0.12.0=/c/p,/c/w"], "a version is given once"),
     ],
 )
@@ -207,6 +210,25 @@ def test_the_run_command_takes_governed_environments() -> None:
         ]  # fmt: skip
     )
     assert args.governed_env == ["0.12.0=/b/python,/b/ws"]
+
+
+def test_a_paid_run_refuses_a_ws012_arm_without_its_own_environment_before_creating_anything(tmp_path: Path) -> None:
+    """The #236 review: without --governed-env, a default interpreter and curator that both report 0.12.0 would pass
+    the pin checks while the MCP server ran from --memkernel-cmd, which no check sees. So a paid run refuses the arm
+    outright, before the run's folder exists. (An lc-correct calibration refuses the arm already: it runs only bare and
+    informed.)"""
+    calibration = _cfg(tmp_path, phase="calibration")
+    with pytest.raises(SystemExit, match="an lc-correct calibration runs only"):
+        runner.run(calibration, [DEPLOY], [WS012[0]], runs=1)
+    cfg = _cfg(tmp_path, phase="measured")
+    with pytest.raises(SystemExit, match=re.escape("runs only in its own environment: pass --governed-env 0.12.0=")):
+        runner.run(cfg, [DEPLOY], [WS012[0]], runs=1)
+    assert not (cfg.run_root / cfg.run_id).exists()
+    with_env = _cfg(tmp_path, phase="measured", governed_envs={"0.12.0": B})
+    with pytest.raises(SystemExit) as refused:  # past that check: the next paid-run check, the isolated image, refuses
+        runner.run(with_env, [DEPLOY], [WS012[0]], runs=1)
+    assert "its own environment" not in str(refused.value)
+    assert not (cfg.run_root / cfg.run_id).exists()
 
 
 def test_a_paid_run_refuses_a_ws012_arm_whose_environment_has_another_wiki_studio(tmp_path: Path) -> None:

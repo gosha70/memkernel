@@ -2009,6 +2009,15 @@ def run(
         if arm.test_only and cfg.phase in (CALIBRATION_PHASE, MEASURED_PHASE):
             raise SystemExit(f"{arm.name} is a test-only arm; it never runs in a {cfg.phase} run")
         _runtime(arm, cfg)  # a missing runtime is refused before anything is created
+        if (
+            cfg.phase in (CALIBRATION_PHASE, MEASURED_PHASE)
+            and arm.gate == GATE_WIKI_STUDIO
+            and arm.cli_pin is not None
+            and governed_env(arm, cfg) is None
+        ):  # without its own environment its MCP server would be --memkernel-cmd, which no pin check sees (#236)
+            raise SystemExit(
+                f"{arm.name} runs only in its own environment: pass --governed-env {arm.cli_pin[1]}=PYTHON,CURATOR_CLI"
+            )
     if cfg.phase in (CALIBRATION_PHASE, MEASURED_PHASE):  # every check before anything is created or spent
         require_isolated_image(cfg)
         require_agent_command(cfg, f"a {cfg.phase} run")  # the session runs as the user the isolation check tested
@@ -2960,6 +2969,8 @@ def _parse_governed_envs(values: list[str]) -> dict[str, GovernedEnv]:
         parts = rest.split(",")
         if not version or len(parts) != 2 or not all(parts):
             raise SystemExit(f"--governed-env {value!r}: expected VERSION=PYTHON,CURATOR_CLI")
+        if not all(Path(part).is_absolute() for part in parts):  # checked from here, launched from the workspace
+            raise SystemExit(f"--governed-env {value!r}: PYTHON and CURATOR_CLI must be absolute paths")
         if version in envs:
             raise SystemExit(f"--governed-env {version}: a version is given once")
         envs[version] = GovernedEnv(memkernel_python=parts[0], wiki_studio_cmd=parts[1])

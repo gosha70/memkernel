@@ -31,7 +31,7 @@ All notable changes to this project are documented here. The format follows
   `memkernel_governed_ws012` and `memkernel_governed_oracle_ws012`. Each is its frozen arm with the same
   instruction and curator policy, byte for byte. It pins wiki-studio 0.12.0 by its wheel's sha256
   (`arms/governed-requirements-ws012.txt`), and its MCP server, hooks, governed import and curator CLI run in their own
-  environment (`--governed-env VERSION=PYTHON,CURATOR_CLI`; the interpreter also runs the MCP server, so it is the one the pin check verified; in the image `/opt/mk-venv-b` and
+  environment (`--governed-env VERSION=PYTHON,CURATOR_CLI`, absolute paths; the interpreter also runs the MCP server, so it is the one the pin check verified, and a measured run refuses these arms without it; in the image `/opt/mk-venv-b` and
   `/opt/ws-governed-venv-b`, named by `LC_GOVERNED_ENVS`). Its end state is checked by `memkernel_ops.py gate-check`,
   which calls wiki-studio's `api.gate_check` with the fixture wiki as the baseline, in place of the suite's `gate()`.
   wiki-studio's rules decide every difference its mapping lists, such as the page set, the delta rule and containment.
