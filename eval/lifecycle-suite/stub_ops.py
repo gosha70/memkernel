@@ -33,6 +33,10 @@ def main(argv: list[str]) -> int:
         result = {"governed": True, "imported": [], "corrections": [], "unresolved": [], "import_error": None}
     elif command == "gate":
         result = {"landed": [], "approved": [], "unreviewed_drafts": [], "breaches": [], "lint_violations": 0}
+    elif command == "gate-check":  # the ws012 arms' check (#210): gate's fields, the checker and an empty result
+        empty: dict[str, object] = {"unusable_receipts": [], "breaches": [], "landed": [], "counts": {}, "pages": []}
+        fields = {"landed": [], "approved": [], "unreviewed_drafts": [], "breaches": [], "lint_violations": 0}
+        result = {**fields, "checker": "wiki-studio api.gate_check stub", "gate_check": empty}
     else:
         print(f"unknown command {command!r}", file=sys.stderr)
         return 2

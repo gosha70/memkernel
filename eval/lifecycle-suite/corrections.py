@@ -48,6 +48,8 @@ PATHS = {
     "memkernel_governed": SCRIPTED,
     "memkernel_governed_oracle": ORACLE,
     "informed": BRIEF,
+    "memkernel_governed_ws012": SCRIPTED,  # #210: the same paths on wiki-studio 0.12.0
+    "memkernel_governed_oracle_ws012": ORACLE,
 }
 CLAUDE_MD_FILE = "CLAUDE.md"
 GREP_NOTE_FILE = "curator-correction.md"

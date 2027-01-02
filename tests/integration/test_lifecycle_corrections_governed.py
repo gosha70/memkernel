@@ -312,8 +312,10 @@ def test_the_demos_real_ops_pass_corrects_and_checks_the_gate_with_the_real_help
         wiki_studio_cmd=WIKI_STUDIO,
     )
     receipts = runner.real_ops_receipts(cfg, (sys.executable, str(SHIM)), list(runner.ARM_NAMES))
-    assert {r["arm"] for r in receipts} == set(runner.REAL_OPS_ARMS)
-    assert runner.check_real_ops(receipts, list(runner.REAL_OPS_ARMS)) == []
+    chosen = runner.real_ops_arms(cfg, list(runner.ARM_NAMES))
+    assert chosen == ["memkernel", "memkernel_governed", "memkernel_governed_oracle"]  # no 0.12.0 environment (#210)
+    assert {r["arm"] for r in receipts} == set(chosen)
+    assert runner.check_real_ops(receipts, chosen) == []
     oracle = next(r for r in receipts if r["arm"] == "memkernel_governed_oracle" and r["position"] == 1)
     assert oracle["gate"]["approved"] == oracle["correction"]["landed"] != []
     line = runner.real_ops_evidence(receipts)
