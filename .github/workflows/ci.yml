@@ -171,6 +171,36 @@ jobs:
           echo "peak disk used: $(sort -n "$RUNNER_TEMP/disk-used-mib.log" | tail -1) MiB"
           df -h / | tail -1
 
+  governed-gate-check:
+    # #210: the ws012 governed arms pin wiki-studio 0.12.0 by its wheel's sha256, and their gate check is its
+    # api.gate_check, which poetry.lock's 0.7.0 lacks. Their tests run here against that exact wheel, installed by
+    # hash, so a new wiki-studio release cannot change this job's result; a wrong version fails, never skips.
+    name: Governed arms gate check (pinned wiki-studio)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - uses: snok/install-poetry@v1
+      - name: Free runner disk space
+        # torch pulls ~6 GB of CUDA wheels; the default runner image leaves
+        # too little room for download + install. Drop toolchains we never use.
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo docker image prune --all --force > /dev/null 2>&1 || true
+          df -h / | tail -1
+      - run: poetry install --no-interaction
+      - name: Install the ws012 governed arms' pinned wiki-studio
+        run: |
+          poetry run pip install --no-deps --force-reinstall --only-binary=:all: --require-hashes \
+            -r eval/lifecycle-suite/arms/governed-requirements-ws012.txt
+          poetry run python -c "import importlib.metadata as m; print('wiki-studio', m.version('wiki-studio'))"
+      - name: The ws012 arms' gate check against the pinned wiki-studio
+        env:
+          LC_REQUIRE_PINNED_WIKI_STUDIO: "1"
+        run: poetry run pytest -m "not slow" -q -p no:cacheprovider tests/integration/test_lifecycle_gate_check_ws012.py
+
   security:
     name: Security Scan
     runs-on: ubuntu-latest

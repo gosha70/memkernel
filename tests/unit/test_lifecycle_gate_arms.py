@@ -79,7 +79,7 @@ def test_the_image_installs_the_ws012_arms_wiki_studio_by_its_wheels_sha256() ->
     assert dockerfile.count(f"--only-binary=:all: --require-hashes \\\n      {requirements_arg}") == 2
     assert "/opt/mk-venv-b/bin/pip install --no-cache-dir --no-deps --only-binary=:all:" in dockerfile
     assert "/opt/ws-governed-venv-b/bin/pip install --no-cache-dir --no-deps --only-binary=:all:" in dockerfile
-    env = "/opt/mk-venv-b/bin/memkernel,/opt/mk-venv-b/bin/python,/opt/ws-governed-venv-b/bin/wiki-studio"
+    env = "/opt/mk-venv-b/bin/python,/opt/ws-governed-venv-b/bin/wiki-studio"
     assert f"LC_GOVERNED_ENVS=${{GOVERNED_WS012_WIKI_STUDIO_VERSION}}={env}" in dockerfile
     assert not re.search(r"/opt/[^ /]*(ws012|0\.12)", dockerfile)  # no folder names the version (blinding)
     assert re.findall(r"^ARG GOVERNED_WIKI_STUDIO_VERSION=(\S+)$", dockerfile, re.M) == ["0.10.0"]
@@ -133,7 +133,7 @@ def _cfg(tmp_path: Path, **overrides: Any) -> Any:
     return runner.RunConfig(**values)
 
 
-B = runner.GovernedEnv("/opt/mk-venv-b/bin/memkernel", "/opt/mk-venv-b/bin/python", "/opt/ws-governed-venv-b/bin/ws")
+B = runner.GovernedEnv("/opt/mk-venv-b/bin/python", "/opt/ws-governed-venv-b/bin/wiki-studio")
 
 
 def test_a_ws012_arm_runs_in_its_pinned_versions_environment_and_every_other_arm_on_the_runs_own(
@@ -142,16 +142,16 @@ def test_a_ws012_arm_runs_in_its_pinned_versions_environment_and_every_other_arm
     cfg = _cfg(tmp_path, governed_envs={"0.12.0": B})
     for name in WS012:
         own = runner.arm_config(runner.load_arm(name), cfg)
-        assert (own.memkernel_cmd, own.memkernel_python, own.wiki_studio_cmd) == (
-            B.memkernel_cmd,
-            B.memkernel_python,
-            B.wiki_studio_cmd,
-        )
-        assert runner._mcp_server(runner.load_arm(name), own) == {"command": B.memkernel_cmd, "args": []}
+        assert (own.memkernel_python, own.wiki_studio_cmd) == (B.memkernel_python, B.wiki_studio_cmd)
+        # the MCP server is the checked interpreter itself, never a separate launcher (the #236 review)
+        mcp = {"command": B.memkernel_python, "args": ["-I", "-m", runner.MCP_MODULE]}
+        assert runner._mcp_server(runner.load_arm(name), own) == mcp
+        assert runner._mcp_server(runner.load_arm(name), cfg) == mcp
         assert runner._ops_command(own, runner.load_arm(name))[0] == B.memkernel_python
         assert runner._hook_target(runner.load_arm(name), own, "SessionStart")[0] == B.memkernel_python
     for name in (*FROZEN, "memkernel", "bare"):
         assert runner.arm_config(runner.load_arm(name), cfg) is cfg, name
+    assert runner._mcp_server(runner.load_arm(FROZEN[0]), cfg) == {"command": cfg.memkernel_cmd, "args": []}
     no_env = _cfg(tmp_path)
     assert runner.arm_config(runner.load_arm(WS012[0]), no_env) is no_env  # then the pin check refuses a paid run
 
@@ -165,10 +165,12 @@ def test_the_demos_stub_ops_keep_running_in_the_arms_environment(tmp_path: Path)
 @pytest.mark.parametrize(
     ("values", "error"),
     [
-        (["0.12.0=/b/memkernel,/b/python"], "expected VERSION=MEMKERNEL_CMD,PYTHON,CURATOR_CLI"),
-        (["=/b/memkernel,/b/python,/b/ws"], "expected VERSION=MEMKERNEL_CMD,PYTHON,CURATOR_CLI"),
-        (["0.12.0=/b/memkernel,,/b/ws"], "expected VERSION=MEMKERNEL_CMD,PYTHON,CURATOR_CLI"),
-        (["0.12.0=/b/m,/b/p,/b/w", "0.12.0=/c/m,/c/p,/c/w"], "a version is given once"),
+        # a separate MCP launcher is refused: the server is the checked interpreter (the #236 review)
+        (["0.12.0=/b/memkernel,/b/python,/b/ws"], "expected VERSION=PYTHON,CURATOR_CLI"),
+        (["0.12.0=/b/python"], "expected VERSION=PYTHON,CURATOR_CLI"),
+        (["=/b/python,/b/ws"], "expected VERSION=PYTHON,CURATOR_CLI"),
+        (["0.12.0=/b/python,"], "expected VERSION=PYTHON,CURATOR_CLI"),
+        (["0.12.0=/b/p,/b/w", "0.12.0=/c/p,/c/w"], "a version is given once"),
     ],
 )
 def test_a_malformed_governed_environment_is_refused(values: list[str], error: str) -> None:
@@ -177,8 +179,8 @@ def test_a_malformed_governed_environment_is_refused(values: list[str], error: s
 
 
 def test_the_run_command_takes_governed_environments() -> None:
-    envs = runner._parse_governed_envs(["0.12.0=/b/memkernel,/b/python,/b/ws"])
-    assert envs == {"0.12.0": runner.GovernedEnv("/b/memkernel", "/b/python", "/b/ws")}
+    envs = runner._parse_governed_envs(["0.12.0=/b/python,/b/ws"])
+    assert envs == {"0.12.0": runner.GovernedEnv("/b/python", "/b/ws")}
     args = runner.build_parser().parse_args(
         [
             "run",
@@ -201,10 +203,10 @@ def test_the_run_command_takes_governed_environments() -> None:
             "--arm",
             WS012[0],
             "--governed-env",
-            "0.12.0=/b/memkernel,/b/python,/b/ws",
+            "0.12.0=/b/python,/b/ws",
         ]  # fmt: skip
     )
-    assert args.governed_env == ["0.12.0=/b/memkernel,/b/python,/b/ws"]
+    assert args.governed_env == ["0.12.0=/b/python,/b/ws"]
 
 
 def test_a_paid_run_refuses_a_ws012_arm_whose_environment_has_another_wiki_studio(tmp_path: Path) -> None:
@@ -238,6 +240,56 @@ def test_each_governed_arm_runs_its_own_gate_check(tmp_path: Path, name: str, ch
     runner.check_gate(task, arm, outcome, chain.name, cfg)
     assert outcome.receipt["gate"].get("checker") == checker
     assert outcome.receipt["gate"]["breaches"] == [] and "valid" not in outcome.receipt
+
+
+def test_a_killed_gate_check_leaves_no_baseline_copy_in_the_workspace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The #236 review: at HELPER_TIMEOUT_S the runner kills the helper, whose own cleanup then never runs. The runner
+    names the baseline folder and removes it itself, so the workspace is left as the agent left it."""
+    arm = runner.load_arm(WS012[0])
+    task = runner.load_task(SUITE_DIR / "tasks" / DEPLOY)
+    chain = tmp_path / f"{DEPLOY}.{arm.name}.r0"
+    chain.mkdir()
+    dirs = runner.prepare_session(task, arm, 0, chain, runner.ChainState())
+    hangs = tmp_path / "hanging-ops.py"
+    hangs.write_text(
+        "import pathlib, shutil, sys, time\n"
+        "args = sys.argv[1:]\n"
+        "baseline = pathlib.Path(args[args.index('--baseline') + 1])\n"
+        "shutil.copytree(args[args.index('--fixture-wiki') + 1], baseline)\n"
+        f"pathlib.Path({str(tmp_path / 'copied')!r}).touch()\n"
+        "time.sleep(60)\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(runner, "HELPER_TIMEOUT_S", 2.0)
+    outcome = runner.SessionOutcome({}, None, dirs, [], False)
+    runner.check_gate(task, arm, outcome, chain.name, _cfg(tmp_path, ops_command=(sys.executable, str(hangs))))
+    assert (
+        outcome.receipt["invalid_reason"] == "gate_check_failed"
+        and "did not finish" in outcome.receipt["gate"]["error"]
+    )
+    assert (tmp_path / "copied").exists()  # the helper did copy the baseline before it was killed
+    assert not (dirs.workspace / runner.GATE_BASELINE_DIR).exists()
+
+
+def test_a_folder_of_the_baselines_name_that_the_agent_left_is_never_removed(tmp_path: Path) -> None:
+    """The helper refuses an existing baseline folder, so the check fails; the runner removes only its own copy."""
+    arm = runner.load_arm(WS012[0])
+    task = runner.load_task(SUITE_DIR / "tasks" / DEPLOY)
+    chain = tmp_path / f"{DEPLOY}.{arm.name}.r0"
+    chain.mkdir()
+    dirs = runner.prepare_session(task, arm, 0, chain, runner.ChainState())
+    left = dirs.workspace / runner.GATE_BASELINE_DIR
+    left.mkdir()
+    (left / "agent-notes.md").write_text("the agent's\n", encoding="utf-8")
+    refuses = tmp_path / "refusing-ops"
+    refuses.write_text("#!/bin/sh\necho 'already exists' >&2\nexit 1\n", encoding="utf-8")
+    refuses.chmod(0o755)
+    outcome = runner.SessionOutcome({}, None, dirs, [], False)
+    runner.check_gate(task, arm, outcome, chain.name, _cfg(tmp_path, ops_command=(str(refuses),)))
+    assert outcome.receipt["invalid_reason"] == "gate_check_failed"
+    assert (left / "agent-notes.md").read_text(encoding="utf-8") == "the agent's\n"
 
 
 def test_a_ws012_receipt_with_wiki_studios_record_validates() -> None:
@@ -281,6 +333,10 @@ def test_the_report_names_each_trials_gate_and_lists_each_unusable_receipt() -> 
     assert f"| lc-correct | {WS012[1]} | {DEPLOY} | 1 | {checker} | 0 | 0 |" in text
     assert "### Unusable receipts" in text
     assert f"| lc-correct | {WS012[0]} | {DEPLOY} | 0 | {stray[0]} | {stray[1]} |" in text
+    # a receipt folder's name cannot shift a value into another column (the #236 review)
+    odd = ("doc_internal/proposals/.applied/a|b\nc", "not_json")
+    table = "\n".join(report.gate_checks([_trial(WS012[0], checker, (odd,))]))
+    assert f"| {DEPLOY} | 0 | doc_internal/proposals/.applied/a\\|b c | not_json |" in table
     none = "\n".join(report.gate_checks([_trial(WS012[0], checker)]))
     assert "### Unusable receipts\n\nNone." in none
 

@@ -44,15 +44,3 @@ jobs:
         run: |
           poetry run pytest -m "not slow" -q -p no:cacheprovider \
             tests/unit/test_wiki*.py tests/unit/test_lifecycle_curation.py tests/integration/test_wiki_*.py
-      # #210: the ws012 governed arms pin wiki-studio 0.12.0 by its wheel's sha256, and their gate check is its
-      # api.gate_check, which the lock's 0.7.0 lacks. So their tests run here, against that exact wheel, and fail
-      # (never skip) if another wiki-studio is installed.
-      - name: Install the ws012 governed arms' pinned wiki-studio
-        run: |
-          poetry run pip install --no-deps --force-reinstall --only-binary=:all: --require-hashes \
-            -r eval/lifecycle-suite/arms/governed-requirements-ws012.txt
-          poetry run python -c "import importlib.metadata as m; print('wiki-studio', m.version('wiki-studio'))"
-      - name: The ws012 arms' gate check against the pinned wiki-studio
-        env:
-          LC_REQUIRE_PINNED_WIKI_STUDIO: "1"
-        run: poetry run pytest -m "not slow" -q -p no:cacheprovider tests/integration/test_lifecycle_gate_check_ws012.py

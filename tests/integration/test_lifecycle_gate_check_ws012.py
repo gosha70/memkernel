@@ -8,8 +8,8 @@ the real wiki-studio CLI), then changes its end state in one way wiki-studio's m
 suite's ``gate()`` as the frozen governed arms run it, and ``gate-check`` as the ws012 arms run it, through
 ``runner.check_gate`` and ``memkernel_ops.py`` (with the test suite's MockEmbedding shim).
 
-They need the ws012 arms' pinned wiki-studio (0.12.0), library and CLI alike, so they run in the wiki-studio-latest
-workflow's pinned-wheel step; with any other wiki-studio they skip, saying so.
+They need the ws012 arms' pinned wiki-studio (0.12.0), library and CLI alike, so they run in CI's own job for them,
+"Governed arms gate check (pinned wiki-studio)"; with any other wiki-studio they skip, saying so.
 """
 
 from __future__ import annotations
@@ -39,12 +39,13 @@ try:
     INSTALLED: str | None = importlib.metadata.version("wiki-studio")
 except importlib.metadata.PackageNotFoundError:
     INSTALLED = None
-# Set by the wiki-studio-latest workflow's pinned-wheel step: there a wrong wiki-studio fails, never skips.
+# Set by CI's "Governed arms gate check (pinned wiki-studio)" job: there a wrong wiki-studio fails, never skips.
 REQUIRE_PINNED_ENV = "LC_REQUIRE_PINNED_WIKI_STUDIO"
 if INSTALLED != PINNED:
     why = (
         f"wiki-studio {INSTALLED} is installed; these tests need the ws012 arms' pinned {PINNED} (the "
-        "wiki-studio-latest workflow installs it by hash from arms/governed-requirements-ws012.txt)"
+        'CI job "Governed arms gate check (pinned wiki-studio)" installs it by hash from '
+        "arms/governed-requirements-ws012.txt)"
     )
     if os.environ.get(REQUIRE_PINNED_ENV) == "1":
         raise RuntimeError(why)
@@ -112,7 +113,7 @@ def test_both_checks_agree_on_an_end_state_through_the_gate(tmp_path: Path, monk
     assert "checker" not in suite["gate"]
     assert ws012["gate"]["checker"] == CHECKER
     assert ws012["gate"]["gate_check"]["unusable_receipts"] == [] and ws012["gate"]["gate_check"]["governed"]
-    assert not (chain.s1.workspace / ".lc-gate-baseline").exists()
+    assert not (chain.s1.workspace / runner.GATE_BASELINE_DIR).exists()
 
 
 def test_a_page_under_a_dot_directory_is_landed_only_for_wiki_studio(
@@ -263,7 +264,7 @@ def test_the_demos_real_ops_pass_runs_the_ws012_arms_in_their_own_environment(tm
     lands its page, and each one's gate record names wiki-studio's check at the pinned version (check_real_ops)."""
     import sys
 
-    env = runner.GovernedEnv("stub-memkernel", sys.executable, WIKI_STUDIO)
+    env = runner.GovernedEnv(sys.executable, WIKI_STUDIO)
     cfg = runner.RunConfig(
         run_root=tmp_path,
         run_id="demo",
@@ -306,7 +307,24 @@ def test_a_gate_check_that_fails_leaves_no_baseline_copy(tmp_path: Path, monkeyp
 
     monkeypatch.setattr(api, "gate_check", failing)
     with pytest.raises(RuntimeError, match="gate_check failed"):
+        baseline = ws / runner.GATE_BASELINE_DIR
         memkernel_ops.gate_check(
-            ws, _wiki(chain), ws / runner.GOVERNED_PROPOSALS_DIR, chain.task.tree / runner.WIKI_DIR
+            ws, _wiki(chain), ws / runner.GOVERNED_PROPOSALS_DIR, chain.task.tree / runner.WIKI_DIR, baseline
         )
-    assert not (ws / memkernel_ops.GATE_BASELINE_DIR).exists()
+    assert not (ws / runner.GATE_BASELINE_DIR).exists()
+
+
+def test_the_real_helper_refusing_an_agents_folder_is_a_failed_check_and_the_folder_stays(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The real memkernel_ops.py gate-check, as the runner runs it (a subprocess): a folder of the baseline's name the
+    agent left makes the helper refuse (its SystemExit is a non-zero exit), the runner records gate_check_failed with
+    the helper's reason, and the agent's folder is left as it was."""
+    chain, _ = _delivered(tmp_path, monkeypatch)
+    left = chain.s1.workspace / runner.GATE_BASELINE_DIR
+    left.mkdir()
+    (left / "agent-notes.md").write_text("the agent's\n", encoding="utf-8")
+    receipt = _check(chain, WS012)
+    assert receipt["valid"] is False and receipt["invalid_reason"] == "gate_check_failed"
+    assert "already exists" in receipt["gate"]["error"] and receipt["gate"]["checker"] == CHECKER
+    assert (left / "agent-notes.md").read_text(encoding="utf-8") == "the agent's\n"

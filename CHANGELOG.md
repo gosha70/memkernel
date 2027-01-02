@@ -31,7 +31,7 @@ All notable changes to this project are documented here. The format follows
   `memkernel_governed_ws012` and `memkernel_governed_oracle_ws012`. Each is its frozen arm with the same
   instruction and curator policy, byte for byte. It pins wiki-studio 0.12.0 by its wheel's sha256
   (`arms/governed-requirements-ws012.txt`), and its MCP server, hooks, governed import and curator CLI run in their own
-  environment (`--governed-env VERSION=MEMKERNEL_CMD,PYTHON,CURATOR_CLI`; in the image `/opt/mk-venv-b` and
+  environment (`--governed-env VERSION=PYTHON,CURATOR_CLI`; the interpreter also runs the MCP server, so it is the one the pin check verified; in the image `/opt/mk-venv-b` and
   `/opt/ws-governed-venv-b`, named by `LC_GOVERNED_ENVS`). Its end state is checked by `memkernel_ops.py gate-check`,
   which calls wiki-studio's `api.gate_check` with the fixture wiki as the baseline, in place of the suite's `gate()`.
   wiki-studio's rules decide every difference its mapping lists, such as the page set, the delta rule and containment.
@@ -41,7 +41,8 @@ All notable changes to this project are documented here. The format follows
   count of unusable receipts, and lists each unusable receipt. The section appears only when a trial used wiki-studio's
   check, so the published reports regenerate unchanged. The frozen governed arms are untouched, with the hashes their
   published receipts record. Receipt schema 5 lists the two arms and declares `gate.checker` and `gate.gate_check`.
-  The tests of the new check run against the pinned wheel in the wiki-studio-latest workflow. No paid run.
+  The tests of the new check run against the pinned wheel, installed by hash, in their own CI job, "Governed
+  arms gate check (pinned wiki-studio)", so a new wiki-studio release cannot change its result. No paid run.
   A suite `gate()` detail found on the way: it fails the whole check when a wiki page is a symlink, because
   `review_state` refuses it (wiki-studio 0.10.0 and 0.12.0), where `api.gate_check` leaves the symlink out.
 - **A paid run's prices must be at most a week old** (#216, change 1). Before the key is used, `estimate.py --limit`,

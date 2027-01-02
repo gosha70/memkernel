@@ -211,6 +211,12 @@ def _gate_fields(gate: Any) -> tuple[str | None, tuple[tuple[str, str], ...]]:
 SUITE_GATE = "the suite's gate()"  # how the report names memkernel_ops.py gate, whose record carries no checker
 
 
+def _cell(text: object) -> str:
+    """``text`` as one Markdown table cell: a ``|`` escaped and line breaks as spaces, so a receipt folder's name can
+    never shift a value into another column."""
+    return " ".join(str(text).replace("\\", "\\\\").replace("|", "\\|").splitlines())
+
+
 def gate_checks(trials: list[Trial]) -> list[str]:
     """#210: each governed trial's gate, its breaches and the receipts it could not use; then each such receipt.
 
@@ -237,7 +243,7 @@ def gate_checks(trials: list[Trial]) -> list[str]:
         unusable = str(len(t.unusable_receipts)) if t.gate_checker and not t.gate_unchecked else "-"
         breaches = "not checked" if t.gate_unchecked else str(t.gate_breaches)
         lines.append(
-            f"| {t.group} | {t.arm} | {t.task_id} | {t.run_index} | {t.gate_checker or SUITE_GATE} "
+            f"| {t.group} | {t.arm} | {t.task_id} | {t.run_index} | {_cell(t.gate_checker or SUITE_GATE)} "
             f"| {breaches} | {unusable} |"
         )
     listed = [(t, path, reason) for t in order for path, reason in sorted(t.unusable_receipts)]
@@ -246,7 +252,7 @@ def gate_checks(trials: list[Trial]) -> list[str]:
         return [*lines, "None.", ""]
     lines += ["| Group | Arm | Chain | Run | Path | Reason |", "|---|---|---|---|---|---|"]
     for t, path, reason in listed:
-        lines.append(f"| {t.group} | {t.arm} | {t.task_id} | {t.run_index} | {path} | {reason} |")
+        lines.append(f"| {t.group} | {t.arm} | {t.task_id} | {t.run_index} | {_cell(path)} | {_cell(reason)} |")
     return [*lines, ""]
 
 

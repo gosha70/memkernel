@@ -182,7 +182,7 @@ ENV CODE_SHA=${CODE_SHA} \
     GOVERNED_WIKI_STUDIO_VERSION=${GOVERNED_WIKI_STUDIO_VERSION} \
     LC_GOVERNED_WIKI_STUDIO=/opt/ws-governed-venv/bin/wiki-studio \
     GOVERNED_WS012_WIKI_STUDIO_VERSION=${GOVERNED_WS012_WIKI_STUDIO_VERSION} \
-    LC_GOVERNED_ENVS=${GOVERNED_WS012_WIKI_STUDIO_VERSION}=/opt/mk-venv-b/bin/memkernel,/opt/mk-venv-b/bin/python,/opt/ws-governed-venv-b/bin/wiki-studio \
+    LC_GOVERNED_ENVS=${GOVERNED_WS012_WIKI_STUDIO_VERSION}=/opt/mk-venv-b/bin/python,/opt/ws-governed-venv-b/bin/wiki-studio \
     EMBEDDING_MODEL=${EMBEDDING_MODEL} \
     EMBEDDING_MODEL_REVISION=${EMBEDDING_MODEL_REVISION} \
     LC_AGENT_UID=1001 \

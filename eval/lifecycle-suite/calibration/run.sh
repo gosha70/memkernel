@@ -57,9 +57,17 @@ preflight() {
   if [ -n "${LC_GOVERNED_WIKI_STUDIO:-}" ]; then
     echo "governed wiki-studio: $("$LC_GOVERNED_WIKI_STUDIO" --version) ($LC_GOVERNED_WIKI_STUDIO)"
   fi
-  for env in ${LC_GOVERNED_ENVS:-}; do  # #210: VERSION=MEMKERNEL_CMD,PYTHON,CURATOR_CLI, one per governed version
+  for env in ${LC_GOVERNED_ENVS:-}; do  # #210: VERSION=PYTHON,CURATOR_CLI, one per governed version
+    case "$env" in
+      ?*=?*,?*) ;;
+      *) echo "preflight: LC_GOVERNED_ENVS entry '$env' is not VERSION=PYTHON,CURATOR_CLI" >&2; exit 1 ;;
+    esac
     curator_cli=${env##*,}
-    echo "governed environment ${env%%=*}: curator $("$curator_cli" --version) ($curator_cli)"
+    governed_python=${env#*=}
+    governed_python=${governed_python%%,*}
+    library=$("$governed_python" -c 'import importlib.metadata as m; print(m.version("wiki-studio"))')
+    echo "governed environment ${env%%=*}: library $library ($governed_python, which runs the MCP server too)," \
+      "curator $("$curator_cli" --version) ($curator_cli)"
   done
   echo "environment: $environment sha256 $(sha256sum "$environment" | cut -d' ' -f1)"
   # The server runs offline (HF_HUB_OFFLINE), so the image's cache must hold the pinned revision; check it
